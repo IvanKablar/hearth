@@ -93,6 +93,16 @@ export interface EvmTokenHolder {
   readonly balance: bigint;
 }
 
+/** What one address holds of one token, computed from the stored transfers. */
+export interface EvmTokenBalance {
+  readonly token: string;
+  readonly standard: TokenStandard;
+  /** ERC-1155: the token id held; null for ERC-20 and ERC-721. */
+  readonly tokenId: bigint | null;
+  /** ERC-20 and ERC-1155: amount held; ERC-721: number of tokens held. */
+  readonly balance: bigint;
+}
+
 /** Name, symbol and decimals as the token contract reports them now; null when it has none. */
 export interface EvmTokenInfo {
   readonly address: string;

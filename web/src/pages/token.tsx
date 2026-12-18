@@ -53,14 +53,12 @@ export function TokenPage({ chain, address }: { chain: Chain; address: string })
         )}
         <dt>Holders</dt>
         <dd className="num">
-          {token.holders.length}
-          {token.holders.length >= 50 && '+'}{' '}
-          <span className="muted">computed from all transfers since genesis</span>
+          {token.holderCount} <span className="muted">computed from all transfers since genesis</span>
         </dd>
       </dl>
 
       <section>
-        <h3>Holders</h3>
+        <h3>Holders{token.holderCount > token.holders.length && <span className="muted"> (largest {token.holders.length} of {token.holderCount})</span>}</h3>
         {token.holders.length === 0 ? (
           <p className="muted">Nobody holds this token.</p>
         ) : (

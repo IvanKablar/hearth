@@ -1,7 +1,7 @@
 import { useEffect, useState, type ChangeEvent } from 'react';
-import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type TransferPage, type Transaction } from '../api.ts';
+import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
 import { ReadFunctions } from '../contract-functions.tsx';
-import { AddressLink, ether, TxLink, Verified } from '../format.tsx';
+import { AddressLink, ether, tokenAmount, TokenLink, TxLink, Verified } from '../format.tsx';
 import { Link } from '../router.tsx';
 import { TransactionTable } from '../transaction-table.tsx';
 import { TransferTable } from '../transfer-table.tsx';
@@ -49,6 +49,7 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
   const [transfers, setTransfers] = useState<TransferPage | null>(null);
   const [error, setError] = useState('');
   const [functions, setFunctions] = useState<ContractFunctions | null>(null);
+  const [holdings, setHoldings] = useState<TokenBalances | null>(null);
   const base = `/api/chains/${chain.id}/addresses/${address}`;
   const verified = details?.contract?.address ?? null;
 
@@ -72,6 +73,9 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
     getJson<TransferPage>(`${base}/token-transfers?limit=${PAGE}`)
       .then(setTransfers)
       .catch(() => setTransfers(null));
+    getJson<TokenBalances>(`${base}/token-balances`)
+      .then(setHoldings)
+      .catch(() => setHoldings(null));
   }, [base]);
 
   const olderTransactions = () => {
@@ -178,6 +182,41 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
           </button>
         )}
       </section>
+
+      {holdings && holdings.balances.length > 0 && (
+        <section>
+          <h3>Token balances</h3>
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Token</th>
+                  <th>Standard</th>
+                  <th className="right">Held</th>
+                </tr>
+              </thead>
+              <tbody>
+                {holdings.balances.map((held) => {
+                  const info = holdings.tokens[held.token];
+                  return (
+                    <tr key={`${held.token}-${held.tokenId ?? ''}`}>
+                      <td>
+                        <TokenLink token={held.token} info={info} /> {info?.name && <span className="muted">{info.name}</span>}
+                      </td>
+                      <td className="muted">{held.standard}</td>
+                      <td className="right num">
+                        {held.standard === 'ERC-721'
+                          ? `${held.balance} ${held.balance === '1' ? 'token' : 'tokens'}`
+                          : tokenAmount({ standard: held.standard, value: held.balance, tokenId: held.tokenId }, info)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {transfers && transfers.transfers.length > 0 && (
         <section>

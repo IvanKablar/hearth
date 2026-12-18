@@ -6,6 +6,7 @@ import type {
   EvmArtifact,
   EvmContractCreation,
   EvmLog,
+  EvmTokenBalance,
   EvmTokenHolder,
   EvmTokenTransfer,
   EvmTransaction,
@@ -180,6 +181,24 @@ export class MemoryStorage implements Storage {
       .filter((h) => h.holder !== ZERO && h.balance > 0n)
       .sort((a, b) => (a.balance === b.balance ? a.holder.localeCompare(b.holder) : a.balance < b.balance ? 1 : -1))
       .slice(0, limit);
+  }
+
+  async tokenHolderCount(chainId: string, token: string): Promise<number> {
+    return (await this.tokenHolders(chainId, token, Number.MAX_SAFE_INTEGER)).length;
+  }
+
+  async addressTokenBalances(chainId: string, address: string): Promise<EvmTokenBalance[]> {
+    if (address === ZERO) return [];
+    const touched = new Map<string, TokenStandard>();
+    for (const t of this.transfersOf(chainId)) if (t.from === address || t.to === address) touched.set(t.token, t.standard);
+    const balances: EvmTokenBalance[] = [];
+    for (const [token, standard] of touched) {
+      for (const holder of await this.tokenHolders(chainId, token, Number.MAX_SAFE_INTEGER)) {
+        if (holder.holder === address) balances.push({ token, standard, tokenId: holder.tokenId, balance: holder.balance });
+      }
+    }
+    const id = (b: EvmTokenBalance) => b.tokenId ?? -1n;
+    return balances.sort((a, b) => a.token.localeCompare(b.token) || (id(a) < id(b) ? -1 : id(a) > id(b) ? 1 : 0));
   }
 
   async saveArtifacts(artifacts: readonly EvmArtifact[]): Promise<void> {

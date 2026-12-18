@@ -272,8 +272,21 @@ describe('API for tokens and contracts', () => {
     const { body } = await env.get(`/api/chains/anvil-local/tokens/${TOKEN}`);
 
     // Alice only sent (no mint in this chain), so only Bob holds a positive balance: 1 + 2 + 3.
-    expect(body).toMatchObject({ standard: 'ERC-20', info: { symbol: 'TOK', decimals: 2 }, holders: [{ holder: BOB, balance: '6' }] });
+    expect(body).toMatchObject({
+      standard: 'ERC-20', info: { symbol: 'TOK', decimals: 2 }, holders: [{ holder: BOB, balance: '6' }], holderCount: 1
+    });
     expect((await env.get(`/api/chains/anvil-local/tokens/${BOB}`)).status).toBe(404);
+  });
+
+  it('shows what an address holds of each token', async () => {
+    const env = await withTokenBlocks(3);
+
+    expect((await env.get(`/api/chains/anvil-local/addresses/${BOB}/token-balances`)).body).toEqual({
+      balances: [{ token: TOKEN, standard: 'ERC-20', tokenId: null, balance: '6' }],
+      tokens: { [TOKEN]: { address: TOKEN, name: 'Token', symbol: 'TOK', decimals: 2 } }
+    });
+    // Alice only sent, so she holds nothing.
+    expect((await env.get(`/api/chains/anvil-local/addresses/${ALICE}/token-balances`)).body).toEqual({ balances: [], tokens: {} });
   });
 
   it('pages the token transfers of an address', async () => {

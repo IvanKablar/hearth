@@ -146,6 +146,17 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     });
   });
 
+  it('tells what an address holds and how many holders a token has', async () => {
+    const [, other, third] = accounts;
+
+    expect(await api(`/addresses/${other}/token-balances`)).toMatchObject({
+      balances: [{ token, standard: 'ERC-20', tokenId: null, balance: '300' }],
+      tokens: { [token]: { symbol: 'HTT' } }
+    });
+    expect(await api(`/addresses/${third}/token-balances`)).toMatchObject({ balances: [{ token, balance: '7' }] });
+    expect(await api(`/tokens/${token}`)).toMatchObject({ holderCount: 3 });
+  });
+
   it('knows no creation that a failing call undid', async () => {
     expect(await api(`/addresses/${created[2]}`)).toMatchObject({ creation: null, account: { isContract: false } });
   });

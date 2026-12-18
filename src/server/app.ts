@@ -242,6 +242,16 @@ export function createApp({ chains, storage, live }: AppDeps): Hono {
     return c.json(plain({ transfers, next, tokens: await tokenInfos(chain, transfers.map((t) => t.token)) }));
   });
 
+  // What the address holds of each token, computed from the stored transfers, with what the tokens say about themselves.
+  app.get('/api/chains/:id/addresses/:address/token-balances', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const address = c.req.param('address').toLowerCase();
+    if (!ADDRESS.test(address)) return notAnAddress(c, address);
+    const balances = await storage.addressTokenBalances(chain.chain.id, address);
+    return c.json(plain({ balances, tokens: await tokenInfos(chain, balances.map((b) => b.token)) }));
+  });
+
   // A token: what it says about itself now, its standard, its holders and its newest transfers.
   app.get('/api/chains/:id/tokens/:address', async (c) => {
     const chain = chainOf(c);
@@ -257,7 +267,8 @@ export function createApp({ chains, storage, live }: AppDeps): Hono {
         standard,
         info: await chain.tokenInfo(address).catch(() => null),
         contract: contractSummary(await verifiers.get(id)!.verified(address).catch(() => null)),
-        holders: await storage.tokenHolders(id, address, limitOf(c, 50))
+        holders: await storage.tokenHolders(id, address, limitOf(c, 50)),
+        holderCount: await storage.tokenHolderCount(id, address)
       })
     );
   });

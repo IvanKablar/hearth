@@ -124,7 +124,16 @@ export interface TokenDetails {
   standard: TokenTransfer['standard'];
   info: TokenInfo | null;
   contract: Contract | null;
+  /** The largest holders, at most fifty. */
   holders: { holder: string; tokenId: string | null; balance: string }[];
+  /** All holders now; an ERC-1155 holder counts once per token id. */
+  holderCount: number;
+}
+
+/** What an address holds of each token, with what the tokens say about themselves. */
+export interface TokenBalances {
+  balances: { token: string; standard: TokenTransfer['standard']; tokenId: string | null; balance: string }[];
+  tokens: Record<string, TokenInfo>;
 }
 
 /** A function of a verified contract; `signature` tells overloads apart. */

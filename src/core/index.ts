@@ -11,6 +11,7 @@ import type {
   EvmCallFrame,
   EvmContractCreation,
   EvmLog,
+  EvmTokenBalance,
   EvmTokenHolder,
   EvmTokenInfo,
   EvmTokenTransfer,
@@ -199,6 +200,10 @@ export interface Storage {
   tokenStandard(chainId: string, token: string): Promise<TokenStandard | null>;
   /** Current holders computed from all transfers, largest first; the zero address is left out. */
   tokenHolders(chainId: string, token: string, limit: number): Promise<EvmTokenHolder[]>;
+  /** How many holders the token has now; an ERC-1155 holder counts once per token id held. */
+  tokenHolderCount(chainId: string, token: string): Promise<number>;
+  /** What the address holds now of every token it ever received, computed from all transfers. */
+  addressTokenBalances(chainId: string, address: string): Promise<EvmTokenBalance[]>;
 
   /** Stores compiled contracts; an artifact with the same id is replaced. */
   saveArtifacts(artifacts: readonly EvmArtifact[]): Promise<void>;

@@ -8,6 +8,7 @@ import type {
   EvmArtifact,
   EvmContractCreation,
   EvmLog,
+  EvmTokenBalance,
   EvmTokenHolder,
   EvmTokenTransfer,
   EvmTransaction,
@@ -544,33 +545,75 @@ export class PostgresStorage implements Storage {
     return row ? (row.standard as TokenStandard) : null;
   }
 
+  /** Current holders of a token as a query to wrap: holder, token_id, balance; the zero address left out. */
+  private holders(chainId: string, token: string, standard: TokenStandard) {
+    if (standard === 'ERC-721') {
+      // The owner of a token is the receiver of its last transfer.
+      return this.sql`
+        SELECT holder, NULL::numeric AS token_id, count(*) AS balance FROM (
+          SELECT DISTINCT ON (token_id) to_address AS holder FROM token_transfers
+          WHERE chain_id = ${chainId} AND token = ${token}
+          ORDER BY token_id, block_number DESC, log_index DESC, batch_index DESC
+        ) owners
+        WHERE holder <> ${ZERO} GROUP BY holder`;
+    }
+    // Received minus sent; per token id for ERC-1155.
+    const id = standard === 'ERC-1155' ? this.sql`token_id` : this.sql`NULL::numeric`;
+    return this.sql`
+      SELECT holder, token_id, sum(delta) AS balance FROM (
+        SELECT to_address AS holder, ${id} AS token_id, value AS delta
+        FROM token_transfers WHERE chain_id = ${chainId} AND token = ${token}
+        UNION ALL
+        SELECT from_address, ${id}, -value
+        FROM token_transfers WHERE chain_id = ${chainId} AND token = ${token}
+      ) moves
+      WHERE holder <> ${ZERO} GROUP BY holder, token_id HAVING sum(delta) > 0`;
+  }
+
   async tokenHolders(chainId: string, token: string, limit: number): Promise<EvmTokenHolder[]> {
     const standard = await this.tokenStandard(chainId, token);
     if (!standard) return [];
-    const rows =
-      standard === 'ERC-721'
-        ? // The owner of a token is the receiver of its last transfer.
-          await this.sql<{ holder: string; token_id: string | null; balance: string }[]>`
-            SELECT holder, NULL AS token_id, count(*) AS balance FROM (
-              SELECT DISTINCT ON (token_id) to_address AS holder FROM token_transfers
-              WHERE chain_id = ${chainId} AND token = ${token}
-              ORDER BY token_id, block_number DESC, log_index DESC, batch_index DESC
-            ) owners
-            WHERE holder <> ${ZERO} GROUP BY holder ORDER BY balance DESC, holder LIMIT ${limit}`
-        : // Received minus sent; per token id for ERC-1155.
-          await this.sql<{ holder: string; token_id: string | null; balance: string }[]>`
-            SELECT holder, token_id, sum(delta) AS balance FROM (
-              SELECT to_address AS holder, ${standard === 'ERC-1155' ? this.sql`token_id` : this.sql`NULL::numeric`} AS token_id,
-                     value AS delta
-              FROM token_transfers WHERE chain_id = ${chainId} AND token = ${token}
-              UNION ALL
-              SELECT from_address, ${standard === 'ERC-1155' ? this.sql`token_id` : this.sql`NULL::numeric`}, -value
-              FROM token_transfers WHERE chain_id = ${chainId} AND token = ${token}
-            ) moves
-            WHERE holder <> ${ZERO} GROUP BY holder, token_id HAVING sum(delta) > 0
-            ORDER BY balance DESC, holder LIMIT ${limit}`;
+    const rows = await this.sql<{ holder: string; token_id: string | null; balance: string }[]>`
+      SELECT * FROM (${this.holders(chainId, token, standard)}) h ORDER BY balance DESC, holder LIMIT ${limit}`;
     return rows.map((row) => ({
       holder: row.holder,
+      tokenId: row.token_id === null ? null : BigInt(row.token_id),
+      balance: BigInt(row.balance)
+    }));
+  }
+
+  async tokenHolderCount(chainId: string, token: string): Promise<number> {
+    const standard = await this.tokenStandard(chainId, token);
+    if (!standard) return 0;
+    const [row] = await this.sql<{ count: number }[]>`SELECT count(*)::int AS count FROM (${this.holders(chainId, token, standard)}) h`;
+    return row?.count ?? 0;
+  }
+
+  async addressTokenBalances(chainId: string, address: string): Promise<EvmTokenBalance[]> {
+    if (address === ZERO) return [];
+    const rows = await this.sql<{ token: string; standard: string; token_id: string | null; balance: string }[]>`
+      SELECT token, standard, token_id, balance FROM (
+        -- ERC-20 and ERC-1155: received minus sent, per token id for ERC-1155.
+        SELECT token, standard, token_id, sum(delta) AS balance FROM (
+          SELECT token, standard, CASE WHEN standard = 'ERC-1155' THEN token_id END AS token_id, value AS delta
+          FROM token_transfers WHERE chain_id = ${chainId} AND to_address = ${address} AND standard <> 'ERC-721'
+          UNION ALL
+          SELECT token, standard, CASE WHEN standard = 'ERC-1155' THEN token_id END, -value
+          FROM token_transfers WHERE chain_id = ${chainId} AND from_address = ${address} AND standard <> 'ERC-721'
+        ) moves GROUP BY token, standard, token_id HAVING sum(delta) > 0
+        UNION ALL
+        -- ERC-721: tokens whose last transfer went to the address.
+        SELECT token, standard, NULL::numeric, count(*) FROM (
+          SELECT DISTINCT ON (token, token_id) token, standard, to_address FROM token_transfers
+          WHERE chain_id = ${chainId} AND standard = 'ERC-721' AND token IN (
+            SELECT token FROM token_transfers WHERE chain_id = ${chainId} AND to_address = ${address} AND standard = 'ERC-721')
+          ORDER BY token, token_id, block_number DESC, log_index DESC, batch_index DESC
+        ) owners WHERE to_address = ${address} GROUP BY token, standard
+      ) held
+      ORDER BY token, token_id NULLS FIRST`;
+    return rows.map((row) => ({
+      token: row.token,
+      standard: row.standard as TokenStandard,
       tokenId: row.token_id === null ? null : BigInt(row.token_id),
       balance: BigInt(row.balance)
     }));

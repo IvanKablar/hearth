@@ -148,6 +148,26 @@ describe.skipIf(!url)('PostgresStorage tokens and verification (integration)', (
     expect(await storage.tokenStandard(tokenChain, '0x721')).toBe('ERC-721');
   });
 
+  it('counts the holders and tells what an address holds of each token', async () => {
+    expect(await storage.tokenHolderCount(tokenChain, '0x20')).toBe(3);
+    expect(await storage.tokenHolderCount(tokenChain, '0x721')).toBe(2);
+    expect(await storage.tokenHolderCount(tokenChain, '0x1155')).toBe(3);
+    expect(await storage.tokenHolderCount(tokenChain, '0x99')).toBe(0);
+
+    expect(await storage.addressTokenBalances(tokenChain, A!)).toEqual([
+      { token: '0x1155', standard: 'ERC-1155', tokenId: 1n, balance: 3n },
+      { token: '0x20', standard: 'ERC-20', tokenId: null, balance: 70n },
+      { token: '0x721', standard: 'ERC-721', tokenId: null, balance: 1n }
+    ]);
+    expect(await storage.addressTokenBalances(tokenChain, B!)).toEqual([
+      { token: '0x1155', standard: 'ERC-1155', tokenId: 1n, balance: 2n },
+      { token: '0x1155', standard: 'ERC-1155', tokenId: 9n, balance: 4n },
+      { token: '0x20', standard: 'ERC-20', tokenId: null, balance: 20n },
+      { token: '0x721', standard: 'ERC-721', tokenId: null, balance: 1n }
+    ]);
+    expect(await storage.addressTokenBalances(tokenChain, ZERO)).toEqual([]);
+  });
+
   it('pages token transfers from a position, batches included', async () => {
     const first = await storage.addressTokenTransfers(tokenChain, B!, 2);
     const rest = await storage.addressTokenTransfers(tokenChain, B!, 10, first.at(-1));

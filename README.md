@@ -63,6 +63,8 @@ Token transfers are read from the logs while indexing: `Transfer` with three top
 ERC-721, and `TransferSingle`/`TransferBatch` are ERC-1155 (one entry per token id). Holders are computed from all
 transfers since genesis (received minus sent; for ERC-721 the receiver of each token's last transfer), so no archive
 node and no `balanceOf` per holder is needed. Tokens that change balances without events are shown wrong.
+A token's page counts all its holders and lists the largest; an address's page lists what it holds of each token,
+computed the same way.
 Name, symbol and decimals are asked from the contract when a page needs them.
 
 ### Call traces and revert reasons
