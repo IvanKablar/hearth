@@ -49,7 +49,15 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
   };
   const send = (from: string, to: string | null, data: Hex) =>
     rpc('eth_sendTransaction', [{ from, ...(to ? { to } : {}), data, gas: '0x200000' }]) as Promise<string>;
-  const receipt = (hash: string) => rpc('eth_getTransactionReceipt', [hash]) as Promise<{ contractAddress: string; status: string }>;
+  /** The receipt once the transaction is mined; under load Anvil may answer a moment after the hash. */
+  const receipt = async (hash: string) => {
+    for (let i = 0; i < 200; i++) {
+      const found = (await rpc('eth_getTransactionReceipt', [hash])) as { contractAddress: string; status: string } | null;
+      if (found) return found;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(`No receipt for ${hash} after 10 s`);
+  };
   const artifact = (name: string) =>
     JSON.parse(readFileSync(join(FIXTURES, 'out', 'HearthTestToken.sol', `${name}.json`), 'utf8')) as { abi: Abi; bytecode: { object: Hex } };
 
@@ -80,6 +88,8 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     const byFactory = (nonce: bigint) => getContractAddress({ from: factory as Hex, nonce }).toLowerCase();
     created = [byFactory(1n), byFactory(2n), byFactory(3n)];
 
+    // Every transaction mined before the blocks are read.
+    for (const hash of Object.values(hashes)) await receipt(hash);
     adapter = new AnvilAdapter('test', `http://127.0.0.1:${port}`);
     storage = new MemoryStorage();
     await new Indexer(adapter, storage, () => {}).tick();
