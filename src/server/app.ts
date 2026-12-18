@@ -468,6 +468,44 @@ export function createApp({ chains, storage, live, labels, devToken }: AppDeps):
     return c.json({ error: `Nothing found for "${term}"` }, 404);
   });
 
+  // Sends a transaction to a writing function of a verified contract, from an account of the node or any address
+  // (impersonated). It is tried first against the latest state; a call that would revert is not sent.
+  app.post(
+    '/api/chains/:id/addresses/:address/write',
+    bodyLimit({ maxSize: MAX_CALL_BYTES, onError: (c) => c.json({ error: 'The arguments are larger than 256 KB' }, 413) }),
+    devRoute(true, async (c, dev) => {
+      const chain = chainOf(c)!;
+      const address = c.req.param('address')!.toLowerCase();
+      if (!ADDRESS.test(address)) return notAnAddress(c, address);
+      const raw = await jsonBody(c);
+      const body = callBody(raw);
+      const { from, value } = (raw ?? {}) as { from?: unknown; value?: unknown };
+      if (!body) return c.json({ error: 'Expected JSON with signature and args' }, 400);
+      if (typeof from !== 'string' || !ADDRESS.test(from.toLowerCase())) return c.json({ error: 'Expected `from`, the sending address' }, 400);
+      if (value !== undefined && (typeof value !== 'string' || !/^\d+$/.test(value))) return c.json({ error: 'Expected `value` in wei as a decimal string' }, 400);
+      const contract = await verifiers.get(chain.chain.id)!.verified(address).catch(() => null);
+      if (!contract) return notFound(c, `Verified contract ${address}`);
+      const { abi } = contract.artifact;
+      const fn = findFunction(abi, body.signature);
+      if (fn && reads(fn.stateMutability)) return c.json({ error: `${body.signature} only reads; use read` }, 400);
+      if (fn && fn.stateMutability !== 'payable' && value && value !== '0') return c.json({ error: `${body.signature} takes no ether` }, 400);
+
+      let call;
+      try {
+        call = encodeCall(abi, body.signature, body.args);
+      } catch (error) {
+        if (error instanceof ArgumentError) return c.json({ error: error.message }, 400);
+        throw error;
+      }
+      const transaction = { from: from.toLowerCase(), to: address, data: call.data, ...(value ? { value: BigInt(value) } : {}) };
+      const trial = await chain.call(transaction);
+      if (!trial.success) {
+        return c.json(plain({ error: trial.error ?? 'The call would fail', revert: decodeRevert(trial.output, [abi]) }), 422);
+      }
+      return c.json({ hash: (await dev.send(transaction)).toLowerCase() });
+    })
+  );
+
   // The dev chain now: its latest block and time, the waypoints to go back to, and whether changing is enabled.
   app.get(
     '/api/chains/:id/dev',

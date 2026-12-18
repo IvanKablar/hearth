@@ -1,6 +1,7 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
-import { ApiError, postJson, type Chain, type ContractFunction, type Decoded, type ReadResult } from './api.ts';
-import { Arguments } from './format.tsx';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { parseEther } from 'viem';
+import { ApiError, getJson, postDev, postJson, type Chain, type ContractFunction, type Decoded, type ReadResult } from './api.ts';
+import { Arguments, TxLink } from './format.tsx';
 
 /** What a function call ended with: values, or an error with the decoded revert when there is one. */
 export type CallOutcome = { kind: 'values'; values: Decoded['args'] } | { kind: 'failed'; message: string; revert: Decoded | null } | { kind: 'note'; content: ReactNode };
@@ -132,6 +133,78 @@ export function ReadFunctions({ chain, address, functions }: { chain: Chain; add
       <div className="fns">
         {functions.map((fn) => (
           <FunctionForm key={fn.signature} fn={fn} action="Read" run={(args) => read(fn, args)} />
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** One writing function with the ether it sends, if it takes any. */
+function WriteForm({ chain, address, fn, from }: { chain: Chain; address: string; fn: ContractFunction; from: string }) {
+  const [ether, setEther] = useState('');
+  const run = async (args: string[]): Promise<CallOutcome> => {
+    const value = ether.trim() ? parseEther(ether.trim()).toString() : undefined;
+    const { hash } = await postDev<{ hash: string }>(`/api/chains/${chain.id}/addresses/${address}/write`, {
+      signature: fn.signature,
+      args,
+      from: from.trim(),
+      ...(value ? { value } : {})
+    });
+    return {
+      kind: 'note',
+      content: (
+        <>
+          Sent: <TxLink hash={hash} />
+        </>
+      )
+    };
+  };
+  const extra =
+    fn.stateMutability === 'payable' ? (
+      <label className="field">
+        <span>value (ETH)</span>
+        <input value={ether} onChange={(event) => setEther(event.target.value)} placeholder="0" />
+      </label>
+    ) : undefined;
+  return <FunctionForm fn={fn} action="Send" extra={extra} run={run} />;
+}
+
+/**
+ * The writing functions of a verified contract on a dev chain. Each call is tried first and sent only when it
+ * would not revert; it goes out from an account of the node or, impersonated, from any address.
+ */
+export function WriteFunctions({ chain, address, functions }: { chain: Chain; address: string; functions: ContractFunction[] }) {
+  const [accounts, setAccounts] = useState<string[]>([]);
+  const [from, setFrom] = useState('');
+
+  useEffect(() => {
+    getJson<{ accounts: string[] }>(`/api/chains/${chain.id}/dev/accounts`)
+      .then(({ accounts: found }) => {
+        setAccounts(found);
+        setFrom((current) => current || found[0] || '');
+      })
+      .catch(() => setAccounts([]));
+  }, [chain]);
+
+  if (functions.length === 0) return <p className="muted">This contract has no writing functions.</p>;
+  return (
+    <>
+      <label className="field sender">
+        <span>From</span>
+        <input list="hearth-accounts" value={from} onChange={(event) => setFrom(event.target.value)} placeholder="0x… sender" spellCheck={false} />
+        <datalist id="hearth-accounts">
+          {accounts.map((account) => (
+            <option key={account} value={account} />
+          ))}
+        </datalist>
+      </label>
+      <p className="muted narrow">
+        Any address can send on Anvil (impersonation); it needs ether for the gas, which the control panel can give it.
+        Sending needs the dev token saved in the control panel.
+      </p>
+      <div className="fns">
+        {functions.map((fn) => (
+          <WriteForm key={fn.signature} chain={chain} address={address} fn={fn} from={from} />
         ))}
       </div>
     </>

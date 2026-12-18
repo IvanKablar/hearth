@@ -523,3 +523,8 @@ button:disabled {
 .narrow {
   max-width: 70ch;
 }
+
+.field.sender {
+  max-width: 44rem;
+  margin-bottom: 0.25rem;
+}

@@ -143,3 +143,10 @@ On a chain with dev controls (Anvil) the control panel moves the clock and chang
 Changing needs `HEARTH_DEV_TOKEN`: the page sends it in the `x-hearth-dev-token` header (a custom header, so other
 web pages cannot send requests to the panel without the browser asking first). Without the variable the panel only
 reads. Hearth listens on 127.0.0.1 only.
+
+### Write contract (dev chains)
+
+On a dev chain the page of a verified contract also lists its writing functions. A call is tried first against the
+latest state (`eth_call` from the chosen sender); one that would revert is not sent and its error is shown. Otherwise
+it goes out from an account the node signs for or, impersonated (`anvil_impersonateAccount`), from any address, which
+then needs ether for the gas. Sending needs the dev token like the control panel.

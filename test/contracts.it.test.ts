@@ -37,6 +37,7 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
   let created: [string, string, string] = ['', '', ''];
   let accounts: string[] = [];
   let adapter: AnvilAdapter;
+  let storage: MemoryStorage;
 
   const rpc = async (method: string, params: unknown[] = []): Promise<unknown> => {
     const response = await fetch(`http://127.0.0.1:${port}`, {
@@ -80,7 +81,7 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     created = [byFactory(1n), byFactory(2n), byFactory(3n)];
 
     adapter = new AnvilAdapter('test', `http://127.0.0.1:${port}`);
-    const storage = new MemoryStorage();
+    storage = new MemoryStorage();
     await new Indexer(adapter, storage, () => {}).tick();
     await storage.saveArtifacts(await readArtifactFiles(join(FIXTURES, 'out')));
     await new EvmVerifier(adapter, storage).verifyCreatedContracts();
@@ -199,6 +200,39 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     const list = (await api('/transactions')) as unknown as { hash: string; methodName: string | null }[];
 
     expect(list.find((tx) => tx.hash === hashes['mint'])?.methodName).toBe('mint');
+  });
+
+  it('sends writing calls from a node account and, impersonated, from any address', async () => {
+    const [owner] = accounts as [string];
+    const app = createApp({ chains: [adapter], storage, live: new LiveHub(), devToken: 'test-token' });
+    const send = async (path: string, body: unknown) => {
+      const response = await app.request(`/api/chains/test${path}`, {
+        method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', 'x-hearth-dev-token': 'test-token' }
+      });
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    };
+    const balanceOf = async (holder: string) =>
+      ((await post(`/addresses/${token}/read`, { signature: 'balanceOf(address)', args: [holder] })).body.outputs as { value: string }[])[0]!.value;
+    const transfer = (from: string, to: string, value: string) =>
+      send(`/addresses/${token}/write`, { signature: 'transfer(address,uint256)', args: [to, value], from });
+    const stranger = `0x${'7'.repeat(40)}`;
+
+    // From an account the node signs for.
+    const sent = await transfer(owner, stranger, '50');
+    expect(sent).toMatchObject({ status: 200, body: { hash: expect.stringMatching(/^0x[0-9a-f]{64}$/) } });
+    expect(await receipt(sent.body.hash as string)).toMatchObject({ status: '0x1' });
+    expect(await balanceOf(stranger)).toBe('50');
+
+    // From an address without a key: impersonated, after giving it ether for the gas.
+    await send('/dev/balance', { address: stranger, wei: '1000000000000000000' });
+    const back = await transfer(stranger, owner, '20');
+    expect(await receipt(back.body.hash as string)).toMatchObject({ status: '0x1' });
+    expect(await balanceOf(stranger)).toBe('30');
+
+    // One that would revert is not sent.
+    expect(await transfer(stranger, owner, '1000')).toMatchObject({
+      status: 422, body: { revert: { name: 'NotEnough', args: [{ value: '30' }, { value: '1000' }] } }
+    });
   });
 
   // Last in the file: going back to a waypoint undoes whatever happened after it.

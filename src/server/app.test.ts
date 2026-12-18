@@ -1,6 +1,17 @@
 import { decodeFunctionData, encodeAbiParameters, encodeErrorResult, encodeEventTopics, encodeFunctionData, parseAbi } from 'viem';
 import { describe, expect, it } from 'vitest';
-import type { BlockData, BlockHeader, CallRequest, CallResult, ChainAdapter, DevControls, EvmAccount, EvmCallFrame, EvmLog } from '../core/index.ts';
+import type {
+  BlockData,
+  BlockHeader,
+  CallRequest,
+  CallResult,
+  ChainAdapter,
+  DevControls,
+  DevTransaction,
+  EvmAccount,
+  EvmCallFrame,
+  EvmLog
+} from '../core/index.ts';
 import { ANVIL_CAPABILITIES } from '../families/evm/adapters/anvil/anvil-adapter.ts';
 import { tokenTransfersOf } from '../families/evm/token-transfers.ts';
 import { parseArtifact } from '../families/evm/verification.ts';
@@ -502,6 +513,7 @@ describe('API for the dev controls', () => {
     let blocks = [{ hash: '0xg', timestamp: 1000 }];
     let snapshots: (typeof blocks)[] = [];
     const balances = new Map<string, bigint>();
+    const sent: DevTransaction[] = [];
     const dev: DevControls = {
       latest: async () => ({ number: BigInt(blocks.length - 1), hash: blocks.at(-1)!.hash, timestamp: blocks.at(-1)!.timestamp }),
       mine: async (count) => {
@@ -525,13 +537,16 @@ describe('API for the dev controls', () => {
         balances.set(address, wei);
       },
       accounts: async () => [ALICE],
-      send: async () => '0xsent'
+      send: async (transaction) => {
+        sent.push(transaction);
+        return '0xSENT';
+      }
     };
     const block = async (number: bigint) => {
       const found = blocks[Number(number)];
       return found ? { chainId: chain.id, number, hash: found.hash, parentHash: '0x', timestamp: found.timestamp, transactionCount: 0 } : null;
     };
-    return { dev, block, balances };
+    return { dev, block, balances, sent };
   }
   const TOKEN_HEADER = { 'x-hearth-dev-token': 'letmein' };
 
@@ -588,5 +603,32 @@ describe('API for the dev controls', () => {
     expect(balances.get(BOB)).toBe(1000n);
     expect((await post('/api/chains/anvil-local/dev/balance', JSON.stringify({ address: BOB, wei: '1.5' }), TOKEN_HEADER)).status).toBe(400);
     expect((await get('/api/chains/anvil-local/dev/accounts')).body).toEqual({ accounts: [ALICE] });
+  });
+
+  it('sends a writing call after trying it, from an account or any address, and refuses one that would revert', async () => {
+    const { dev, block, sent } = devChain();
+    // Bob holds tokens, Alice does not: her transfer reverts with NotEnough.
+    const call = async ({ from }: CallRequest): Promise<CallResult> =>
+      from === BOB
+        ? { success: true, output: encodeAbiParameters([{ type: 'bool' }], [true]), error: null }
+        : { success: false, output: encodeErrorResult({ abi: TOKEN_ABI, errorName: 'NotEnough', args: [0n, 5n] }), error: 'execution reverted' };
+    const env = setup({ dev, block, devToken: 'letmein', call });
+    await env.storage.saveBlocks(chain.id, [tokenBlock(1n)]);
+    await env.post(`/api/chains/anvil-local/contracts/${TOKEN}/verification`, JSON.stringify(TOKEN_ARTIFACT));
+    const write = (body: unknown, headers: Record<string, string> = TOKEN_HEADER) => env.post(`/api/chains/anvil-local/addresses/${TOKEN}/write`, JSON.stringify(body), headers);
+    const transfer = { signature: 'transfer(address,uint256)', args: [ALICE, '5'] };
+
+    expect(await write({ ...transfer, from: BOB })).toEqual({ status: 200, body: { hash: '0xsent' } });
+    expect(sent).toEqual([{ from: BOB, to: TOKEN, data: encodeFunctionData({ abi: TOKEN_ABI, functionName: 'transfer', args: [ALICE as `0x${string}`, 5n] }) }]);
+
+    const reverted = await write({ ...transfer, from: ALICE });
+    expect(reverted.status).toBe(422);
+    expect(reverted.body).toMatchObject({ revert: { name: 'NotEnough' } });
+    expect(sent).toHaveLength(1);
+
+    expect((await write({ ...transfer, from: BOB }, {})).status).toBe(403);
+    expect((await write({ signature: 'name()', args: [], from: BOB })).body).toEqual({ error: 'name() only reads; use read' });
+    expect((await write({ ...transfer, from: BOB, value: '1' })).body).toEqual({ error: 'transfer(address,uint256) takes no ether' });
+    expect((await write({ ...transfer, from: 'me' })).status).toBe(400);
   });
 });

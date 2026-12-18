@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState, type ChangeEvent } from 'react';
 import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type FunctionGas, type LogPage, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
-import { ReadFunctions } from '../contract-functions.tsx';
+import { ReadFunctions, WriteFunctions } from '../contract-functions.tsx';
 import { AddressLink, Arguments, BlockLink, ether, LabelsContext, tokenAmount, TokenLink, TxLink, Verified } from '../format.tsx';
 import { Link } from '../router.tsx';
 import { TransactionTable } from '../transaction-table.tsx';
@@ -196,6 +196,13 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
         <section>
           <h3>Read contract</h3>
           <ReadFunctions chain={chain} address={details.address} functions={functions.reads} />
+        </section>
+      )}
+
+      {functions && chain.capabilities.devControls && (
+        <section>
+          <h3>Write contract</h3>
+          <WriteFunctions chain={chain} address={details.address} functions={functions.writes} />
         </section>
       )}
 
