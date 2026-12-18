@@ -85,6 +85,26 @@ export type BlockData = EvmBlockData;
 /** The current state of an account, read live from the node and never stored. */
 export type Account = EvmAccount;
 
+/** A call against the latest state that sends no transaction (`eth_call`). */
+export interface CallRequest {
+  readonly to: string;
+  /** Call data as hex. */
+  readonly data: string;
+  /** The caller; the node's default when left out. */
+  readonly from?: string;
+  /** In wei. */
+  readonly value?: bigint;
+}
+
+/** What a call returned, or why it failed. */
+export interface CallResult {
+  readonly success: boolean;
+  /** Return data when it succeeded; revert data when it failed; null when the node sent none. */
+  readonly output: string | null;
+  /** The node's message when it failed, e.g. `execution reverted`. */
+  readonly error: string | null;
+}
+
 /** Reads one chain. Each chain family brings its own implementation. */
 export interface ChainAdapter {
   readonly chain: ChainRef;
@@ -102,6 +122,8 @@ export interface ChainAdapter {
   tokenInfo(address: string): Promise<EvmTokenInfo>;
   /** The call tree of a transaction; only when `capabilities.traces` is set. Null when the node does not know it. */
   trace(hash: string): Promise<EvmCallFrame | null>;
+  /** Runs a call against the latest state without sending a transaction. A revert is a result, not an error. */
+  call(request: CallRequest): Promise<CallResult>;
 }
 
 /** How far the indexer has read a chain: the last stored block. */

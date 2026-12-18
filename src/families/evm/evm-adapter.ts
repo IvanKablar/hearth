@@ -2,6 +2,8 @@ import { BlockNotFoundError, createPublicClient, erc20Abi, http, type Address, t
 import type {
   BlockData,
   BlockHeader,
+  CallRequest,
+  CallResult,
   ChainAdapter,
   ChainCapabilities,
   ChainRef,
@@ -28,6 +30,35 @@ interface RawFrame {
 }
 
 const lower = (hex: string) => hex.toLowerCase();
+
+const HEX = /^0x[0-9a-fA-F]*$/;
+
+/**
+ * The revert data in a failed call's error: JSON-RPC puts it in `data`, sometimes nested,
+ * and viem wraps the error in causes.
+ */
+export function revertDataOf(error: unknown): string | null {
+  for (let current: unknown = error, depth = 0; current && depth < 8; depth++) {
+    const data = (current as { data?: unknown }).data;
+    if (typeof data === 'string' && HEX.test(data)) return data;
+    const nested = (data as { data?: unknown } | undefined)?.data;
+    if (typeof nested === 'string' && HEX.test(nested)) return nested;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return null;
+}
+
+/** The node's own words for a failed call, without viem's added explanations. */
+function nodeMessage(error: unknown): string {
+  for (let current: unknown = error, depth = 0; current && depth < 8; depth++) {
+    const details = (current as { details?: unknown }).details;
+    if (typeof details === 'string' && details) return details;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return error instanceof Error ? error.message.split('\n')[0]! : String(error);
+}
+
+const quantity = (value: bigint) => `0x${value.toString(16)}`;
 
 /**
  * Reads an EVM chain over JSON-RPC. Adapters for concrete chains set the capabilities.
@@ -124,7 +155,20 @@ export class EvmAdapter implements ChainAdapter {
     };
   }
 
-  private request(method: string, params: unknown[]): Promise<unknown> {
+  async call({ to, data, from, value }: CallRequest): Promise<CallResult> {
+    const request = { to, data, ...(from ? { from } : {}), ...(value ? { value: quantity(value) } : {}) };
+    try {
+      const output = (await this.request('eth_call', [request, 'latest'])) as string;
+      return { success: true, output, error: null };
+    } catch (error) {
+      const output = revertDataOf(error);
+      // A node that cannot be reached is no answer about the call.
+      if (output === null && !/revert/i.test(nodeMessage(error))) throw error;
+      return { success: false, output, error: nodeMessage(error) };
+    }
+  }
+
+  protected request(method: string, params: unknown[]): Promise<unknown> {
     // Trace and debug methods are not in viem's typed RPC schema.
     return (this.client.request as (args: { method: string; params: unknown[] }) => Promise<unknown>)({ method, params });
   }

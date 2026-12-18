@@ -1,5 +1,6 @@
 import { useEffect, useState, type ChangeEvent } from 'react';
-import { getJson, postJson, type AddressDetails, type Chain, type Contract, type TransferPage, type Transaction } from '../api.ts';
+import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type TransferPage, type Transaction } from '../api.ts';
+import { ReadFunctions } from '../contract-functions.tsx';
 import { AddressLink, ether, TxLink, Verified } from '../format.tsx';
 import { Link } from '../router.tsx';
 import { TransactionTable } from '../transaction-table.tsx';
@@ -47,7 +48,17 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [transfers, setTransfers] = useState<TransferPage | null>(null);
   const [error, setError] = useState('');
+  const [functions, setFunctions] = useState<ContractFunctions | null>(null);
   const base = `/api/chains/${chain.id}/addresses/${address}`;
+  const verified = details?.contract?.address ?? null;
+
+  useEffect(() => {
+    setFunctions(null);
+    if (!verified) return;
+    getJson<ContractFunctions>(`${base}/functions`)
+      .then(setFunctions)
+      .catch(() => setFunctions(null));
+  }, [base, verified]);
 
   useEffect(() => {
     setDetails(null);
@@ -149,6 +160,13 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
       </dl>
       {account?.isContract && !contract && (
         <VerifyForm chain={chain} address={details.address} onVerified={(verified) => setDetails({ ...details, contract: verified })} />
+      )}
+
+      {functions && (
+        <section>
+          <h3>Read contract</h3>
+          <ReadFunctions chain={chain} address={details.address} functions={functions.reads} />
+        </section>
       )}
 
       <section>

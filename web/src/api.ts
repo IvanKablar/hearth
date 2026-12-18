@@ -127,6 +127,25 @@ export interface TokenDetails {
   holders: { holder: string; tokenId: string | null; balance: string }[];
 }
 
+/** A function of a verified contract; `signature` tells overloads apart. */
+export interface ContractFunction {
+  name: string;
+  signature: string;
+  stateMutability: 'pure' | 'view' | 'nonpayable' | 'payable';
+  inputs: { name: string; type: string }[];
+  outputs: { name: string; type: string }[];
+}
+
+export interface ContractFunctions {
+  reads: ContractFunction[];
+  writes: ContractFunction[];
+}
+
+/** The answer of a reading call; on failure the error and, when known, the decoded revert. */
+export interface ReadResult {
+  outputs: Decoded['args'];
+}
+
 /** How a contract came to be: by a transaction, or by another contract during one. */
 export interface ContractCreation {
   address: string;
@@ -157,10 +176,19 @@ export async function getJson<T>(path: string): Promise<T> {
   return body;
 }
 
-export async function postJson<T>(path: string, body: string): Promise<T> {
-  const response = await fetch(path, { method: 'POST', body, headers: { 'content-type': 'application/json' } });
+/** An API error with the rest of its body, e.g. a decoded revert. */
+export class ApiError extends Error {
+  readonly body: Record<string, unknown>;
+  constructor(message: string, body: Record<string, unknown>) {
+    super(message);
+    this.body = body;
+  }
+}
+
+export async function postJson<T>(path: string, body: string, headers: Record<string, string> = {}): Promise<T> {
+  const response = await fetch(path, { method: 'POST', body, headers: { 'content-type': 'application/json', ...headers } });
   const answer = (await response.json()) as T & { error?: string };
-  if (!response.ok) throw new Error(answer.error ?? `${response.status} ${response.statusText}`);
+  if (!response.ok) throw new ApiError(answer.error ?? `${response.status} ${response.statusText}`, answer as Record<string, unknown>);
   return answer;
 }
 

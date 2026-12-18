@@ -99,3 +99,10 @@ With a verified contract, calls, logs
 and errors are decoded with its ABI; well-known token events are decoded without one. After a chain reset the
 verifications are forgotten (Anvil reuses addresses), the artifacts stay.
 
+
+### Read contract
+
+The page of a verified contract lists its reading functions (`view`, `pure`). Each can be called with arguments
+typed into a form; arrays and structs are typed as JSON. The call runs against the latest state (`eth_call`) and
+sends no transaction; the answer is decoded with the ABI, a revert with the contract's errors. One button reads all
+functions without arguments at once. Cost: one `eth_call` per function read.

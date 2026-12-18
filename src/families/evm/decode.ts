@@ -42,14 +42,14 @@ const PANIC_REASONS: Record<number, string> = {
 };
 
 /** The canonical type, with tuples spelled out as `(type,type)`. */
-function typeOf(parameter: AbiParameter): string {
+export function typeOf(parameter: AbiParameter): string {
   if (!parameter.type.startsWith('tuple')) return parameter.type;
   const components = 'components' in parameter ? parameter.components : [];
   return `(${components.map(typeOf).join(',')})${parameter.type.slice('tuple'.length)}`;
 }
 
 /** E.g. `transfer(address,uint256)`. */
-const signatureOf = (name: string, inputs: readonly AbiParameter[]) => `${name}(${inputs.map(typeOf).join(',')})`;
+export const signatureOf = (name: string, inputs: readonly AbiParameter[]) => `${name}(${inputs.map(typeOf).join(',')})`;
 
 /** Addresses in lowercase like everywhere else in Hearth, also inside arrays and structs. */
 function lowerAddresses(value: unknown): unknown {
@@ -61,7 +61,8 @@ function lowerAddresses(value: unknown): unknown {
   return value;
 }
 
-function named(inputs: readonly AbiParameter[], values: readonly unknown[]): Decoded['args'] {
+/** Values paired with their parameters' names and types; unnamed ones become `arg0`, `arg1`, … */
+export function named(inputs: readonly AbiParameter[], values: readonly unknown[]): Decoded['args'] {
   return inputs.map((input, i) => ({ name: input.name || `arg${i}`, type: input.type, value: lowerAddresses(values[i]) }));
 }
 

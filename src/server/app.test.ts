@@ -1,6 +1,6 @@
-import { encodeAbiParameters, encodeErrorResult, encodeEventTopics, encodeFunctionData, parseAbi } from 'viem';
+import { decodeFunctionData, encodeAbiParameters, encodeErrorResult, encodeEventTopics, encodeFunctionData, parseAbi } from 'viem';
 import { describe, expect, it } from 'vitest';
-import type { BlockData, ChainAdapter, EvmAccount, EvmCallFrame, EvmLog } from '../core/index.ts';
+import type { BlockData, CallRequest, CallResult, ChainAdapter, EvmAccount, EvmCallFrame, EvmLog } from '../core/index.ts';
 import { ANVIL_CAPABILITIES } from '../families/evm/adapters/anvil/anvil-adapter.ts';
 import { tokenTransfersOf } from '../families/evm/token-transfers.ts';
 import { parseArtifact } from '../families/evm/verification.ts';
@@ -48,6 +48,8 @@ const block = (n: bigint): BlockData => {
 const TOKEN = `0x${'c'.repeat(40)}`;
 const TOKEN_ABI = parseAbi([
   'function transfer(address to, uint256 value) returns (bool)',
+  'function balanceOf(address owner) view returns (uint256)',
+  'function name() view returns (string)',
   'event Transfer(address indexed from, address indexed to, uint256 value)',
   'error NotEnough(uint256 available, uint256 wanted)'
 ]);
@@ -85,9 +87,10 @@ interface Options {
   account?: (address: string) => Promise<EvmAccount>;
   trace?: EvmCallFrame | null;
   traces?: boolean;
+  call?: (request: CallRequest) => Promise<CallResult>;
 }
 
-function setup({ account, trace = null, traces = true }: Options = {}) {
+function setup({ account, trace = null, traces = true, call }: Options = {}) {
   const adapter: ChainAdapter = {
     chain,
     capabilities: { ...ANVIL_CAPABILITIES, traces },
@@ -97,7 +100,8 @@ function setup({ account, trace = null, traces = true }: Options = {}) {
     account: account ?? (async (address) => ({ address, balance: 7n, nonce: 3, isContract: address === TOKEN })),
     code: async (address) => (address === TOKEN ? TOKEN_CODE : '0x'),
     tokenInfo: async (address) => ({ address, name: 'Token', symbol: 'TOK', decimals: 2 }),
-    trace: async () => trace
+    trace: async () => trace,
+    call: call ?? (async () => ({ success: true, output: '0x', error: null }))
   };
   const storage = new MemoryStorage();
   const app = createApp({ chains: [adapter], storage, live: new LiveHub() });
@@ -352,5 +356,81 @@ describe('API for tokens and contracts', () => {
     expect(body).toMatchObject({ trace: { revert: { name: 'Error', args: [{ value: 'only the minter' }] } } });
     expect((await setup({ traces: false }).get(`/api/chains/anvil-local/transactions/${hash}/trace`)).status).toBe(501);
     expect((await setup().get(`/api/chains/anvil-local/transactions/${hash}/trace`)).status).toBe(404);
+  });
+
+  describe('reading contracts', () => {
+    /** The token answers balanceOf with 42 for Bob and reverts with NotEnough for Alice. */
+    const tokenCall = async ({ to, data }: CallRequest): Promise<CallResult> => {
+      if (to !== TOKEN) return { success: true, output: '0x', error: null };
+      const { functionName, args } = decodeFunctionData({ abi: TOKEN_ABI, data: data as `0x${string}` });
+      if (functionName === 'name') return { success: true, output: encodeAbiParameters([{ type: 'string' }], ['Token']), error: null };
+      if (functionName === 'balanceOf' && args[0].toLowerCase() === BOB) {
+        return { success: true, output: encodeAbiParameters([{ type: 'uint256' }], [42n]), error: null };
+      }
+      const output = encodeErrorResult({ abi: TOKEN_ABI, errorName: 'NotEnough', args: [0n, 1n] });
+      return { success: false, output, error: 'execution reverted' };
+    };
+    const read = (env: ReturnType<typeof setup>, body: unknown) =>
+      env.post(`/api/chains/anvil-local/addresses/${TOKEN}/read`, JSON.stringify(body));
+
+    it('lists the functions of a verified contract, split into reading and writing ones', async () => {
+      const env = await withTokenBlocks(1);
+      expect((await env.get(`/api/chains/anvil-local/addresses/${TOKEN}/functions`)).status).toBe(404);
+      await verify(env, TOKEN, TOKEN_ARTIFACT);
+
+      const { body } = await env.get(`/api/chains/anvil-local/addresses/${TOKEN}/functions`);
+
+      expect(body).toEqual({
+        reads: [
+          {
+            name: 'balanceOf', signature: 'balanceOf(address)', stateMutability: 'view',
+            inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: 'out0', type: 'uint256' }]
+          },
+          { name: 'name', signature: 'name()', stateMutability: 'view', inputs: [], outputs: [{ name: 'out0', type: 'string' }] }
+        ],
+        writes: [
+          {
+            name: 'transfer', signature: 'transfer(address,uint256)', stateMutability: 'nonpayable',
+            inputs: [{ name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }], outputs: [{ name: 'out0', type: 'bool' }]
+          }
+        ]
+      });
+    });
+
+    it('calls a reading function with the typed arguments and decodes the answer', async () => {
+      const env = await withTokenBlocks(1, { call: tokenCall });
+      await verify(env, TOKEN, TOKEN_ARTIFACT);
+
+      expect(await read(env, { signature: 'balanceOf(address)', args: [BOB.toUpperCase().replace('0X', '0x')] })).toEqual({
+        status: 200,
+        body: { outputs: [{ name: 'out0', type: 'uint256', value: '42' }] }
+      });
+      expect((await read(env, { signature: 'name()', args: [] })).body).toEqual({ outputs: [{ name: 'out0', type: 'string', value: 'Token' }] });
+    });
+
+    it('explains a revert with the custom error of the contract', async () => {
+      const env = await withTokenBlocks(1, { call: tokenCall });
+      await verify(env, TOKEN, TOKEN_ARTIFACT);
+
+      const { status, body } = await read(env, { signature: 'balanceOf(address)', args: [ALICE] });
+
+      expect(status).toBe(422);
+      expect(body).toMatchObject({ error: 'execution reverted', revert: { name: 'NotEnough', args: [{ value: '0' }, { value: '1' }] } });
+    });
+
+    it('refuses what it cannot call and says why', async () => {
+      const env = await withTokenBlocks(1, { call: tokenCall });
+      await verify(env, TOKEN, TOKEN_ARTIFACT);
+
+      expect(await read(env, { signature: 'balanceOf(address)', args: ['0x12'] })).toEqual({
+        status: 400, body: { error: 'owner: expected an address (0x and 40 hex digits)' }
+      });
+      expect(await read(env, { signature: 'transfer(address,uint256)', args: [BOB, '1'] })).toEqual({
+        status: 400, body: { error: 'transfer(address,uint256) changes state; it cannot be read' }
+      });
+      expect((await read(env, { signature: 'burn()', args: [] })).body).toEqual({ error: 'The contract has no function burn()' });
+      expect((await read(env, { signature: 'name()' })).status).toBe(400);
+      expect((await env.post(`/api/chains/anvil-local/addresses/${BOB}/read`, JSON.stringify({ signature: 'name()', args: [] }))).status).toBe(404);
+    });
   });
 });

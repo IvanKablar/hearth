@@ -37,6 +37,7 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
   let anvil: ChildProcess;
   let port: number;
   let api: (path: string) => Promise<Record<string, unknown>>;
+  let post: (path: string, body: unknown) => Promise<{ status: number; body: Record<string, unknown> }>;
   const hashes: Record<string, string> = {};
   let token = '';
   let caller = '';
@@ -96,6 +97,10 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     await new EvmVerifier(adapter, storage).verifyCreatedContracts();
     const app = createApp({ chains: [adapter], storage, live: new LiveHub() });
     api = async (path) => (await (await app.request(`/api/chains/test${path}`)).json()) as Record<string, unknown>;
+    post = async (path, body) => {
+      const response = await app.request(`/api/chains/test${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    };
   }, 60000);
 
   afterAll(() => {
@@ -124,6 +129,21 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     });
     expect(await api(`/addresses/${created[1]}`)).toMatchObject({ creation: { creator: factory, transactionHash: hashes['createTwice'] } });
     expect(await api(`/addresses/${token}`)).toMatchObject({ creation: { creator: accounts[0], direct: true } });
+  });
+
+  it('reads view functions of verified contracts against the latest state, a library included', async () => {
+    const [owner] = accounts;
+
+    expect(await post(`/addresses/${token}/read`, { signature: 'balanceOf(address)', args: [owner] })).toEqual({
+      status: 200,
+      body: { outputs: [{ name: 'out0', type: 'uint256', value: '700' }] }
+    });
+    expect((await post(`/addresses/${token}/read`, { signature: 'name()', args: [] })).body).toEqual({
+      outputs: [{ name: 'out0', type: 'string', value: 'Hearth Test Token' }]
+    });
+    expect((await post(`/addresses/${library}/read`, { signature: 'twice(uint256)', args: ['21'] })).body).toEqual({
+      outputs: [{ name: 'out0', type: 'uint256', value: '42' }]
+    });
   });
 
   it('knows no creation that a failing call undid', async () => {

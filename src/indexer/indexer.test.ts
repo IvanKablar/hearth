@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type {
   BlockData,
   BlockHeader,
+  CallResult,
   ChainAdapter,
   ChainEvent,
   EvmAccount,
@@ -88,6 +89,10 @@ class FakeChain implements ChainAdapter {
 
   async trace(): Promise<EvmCallFrame | null> {
     return null;
+  }
+
+  async call(): Promise<CallResult> {
+    return { success: true, output: '0x', error: null };
   }
 }
 

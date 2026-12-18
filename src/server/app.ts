@@ -10,6 +10,7 @@ import type {
   TransactionPosition,
   TransferPosition
 } from '../core/index.ts';
+import { ArgumentError, contractFunctions, decodeResult, encodeCall, findFunction } from '../families/evm/contract-io.ts';
 import { decodeCall, decodeLog, decodeRevert } from '../families/evm/decode.ts';
 import { parseArtifact } from '../families/evm/verification.ts';
 import { EvmVerifier } from '../families/evm/verifier.ts';
@@ -24,6 +25,9 @@ export interface AppDeps {
 const ADDRESS = /^0x[0-9a-f]{40}$/;
 const HASH = /^0x[0-9a-f]{64}$/;
 const NUMBER = /^\d+$/;
+
+/** Arguments of a contract call; generous for arrays and long strings, small enough to refuse floods. */
+const MAX_CALL_BYTES = 256 * 1024;
 
 /** Artifacts are a few hundred kilobytes; ten megabytes leave room for large contracts. */
 const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
@@ -55,6 +59,23 @@ function contractSummary(contract: EvmVerifiedContract | null) {
   const { artifact } = contract;
   return { address: contract.address, match: contract.match, name: artifact.name, sourcePath: artifact.sourcePath, compiler: artifact.compiler };
 }
+
+/** The JSON body, or undefined when it is none. */
+async function jsonBody(c: Context): Promise<unknown> {
+  try {
+    return await c.req.json();
+  } catch {
+    return undefined;
+  }
+}
+
+/** `{ signature, args }` as a form sends it, or null when the body has another shape. */
+function callBody(body: unknown): { signature: string; args: unknown[] } | null {
+  const { signature, args } = (body ?? {}) as { signature?: unknown; args?: unknown };
+  return typeof signature === 'string' && Array.isArray(args) ? { signature, args } : null;
+}
+
+const reads = (mutability: string) => mutability === 'view' || mutability === 'pure';
 
 function addressesIn(frame: EvmCallFrame): string[] {
   return [...(frame.to ? [frame.to] : []), ...frame.calls.flatMap(addressesIn)];
@@ -252,6 +273,53 @@ export function createApp({ chains, storage, live }: AppDeps): Hono {
     const next = transfers.length === limit && last ? `${last.blockNumber}-${last.logIndex}-${last.batchIndex}` : null;
     return c.json(plain({ transfers, next }));
   });
+
+  // The functions of a verified contract: those that only read and those that change state.
+  app.get('/api/chains/:id/addresses/:address/functions', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const address = c.req.param('address').toLowerCase();
+    if (!ADDRESS.test(address)) return notAnAddress(c, address);
+    const contract = await verifiers.get(chain.chain.id)!.verified(address).catch(() => null);
+    if (!contract) return notFound(c, `Verified contract ${address}`);
+    return c.json(contractFunctions(contract.artifact.abi));
+  });
+
+  // Calls a reading function of a verified contract against the latest state; sends no transaction.
+  app.post(
+    '/api/chains/:id/addresses/:address/read',
+    bodyLimit({ maxSize: MAX_CALL_BYTES, onError: (c) => c.json({ error: 'The arguments are larger than 256 KB' }, 413) }),
+    async (c) => {
+      const chain = chainOf(c);
+      if (!chain) return unknownChain(c);
+      const address = c.req.param('address').toLowerCase();
+      if (!ADDRESS.test(address)) return notAnAddress(c, address);
+      const body = callBody(await jsonBody(c));
+      if (!body) return c.json({ error: 'Expected JSON with signature and args' }, 400);
+      const contract = await verifiers.get(chain.chain.id)!.verified(address).catch(() => null);
+      if (!contract) return notFound(c, `Verified contract ${address}`);
+      const { abi } = contract.artifact;
+      const fn = findFunction(abi, body.signature);
+      if (fn && !reads(fn.stateMutability)) return c.json({ error: `${body.signature} changes state; it cannot be read` }, 400);
+
+      let call;
+      try {
+        call = encodeCall(abi, body.signature, body.args);
+      } catch (error) {
+        if (error instanceof ArgumentError) return c.json({ error: error.message }, 400);
+        throw error;
+      }
+      const result = await chain.call({ to: address, data: call.data });
+      if (!result.success) {
+        return c.json(plain({ error: result.error ?? 'The call failed', revert: decodeRevert(result.output, [abi]) }), 422);
+      }
+      try {
+        return c.json(plain({ outputs: decodeResult(call.fn, result.output ?? '0x') }));
+      } catch {
+        return c.json({ error: `The answer does not fit the outputs of ${body.signature}`, output: result.output }, 502);
+      }
+    }
+  );
 
   // All verified contracts of the chain.
   app.get('/api/chains/:id/contracts', async (c) => {
