@@ -1,0 +1,322 @@
+import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { streamSSE } from 'hono/streaming';
+import type {
+  ChainAdapter,
+  EvmCallFrame,
+  EvmTransaction,
+  EvmVerifiedContract,
+  Storage,
+  TransactionPosition,
+  TransferPosition
+} from '../core/index.ts';
+import { decodeCall, decodeLog, decodeRevert } from '../families/evm/decode.ts';
+import { parseArtifact } from '../families/evm/verification.ts';
+import { EvmVerifier } from '../families/evm/verifier.ts';
+import type { LiveHub } from './live.ts';
+
+export interface AppDeps {
+  readonly chains: readonly ChainAdapter[];
+  readonly storage: Storage;
+  readonly live: LiveHub;
+}
+
+const ADDRESS = /^0x[0-9a-f]{40}$/;
+const HASH = /^0x[0-9a-f]{64}$/;
+const NUMBER = /^\d+$/;
+
+/** Artifacts are a few hundred kilobytes; ten megabytes leave room for large contracts. */
+const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
+
+/** JSON has no bigint; numbers such as block numbers and wei amounts travel as decimal strings. */
+function plain(data: unknown): unknown {
+  return JSON.parse(JSON.stringify(data, (_key, value: unknown) => (typeof value === 'bigint' ? value.toString() : value)));
+}
+
+function limitOf(c: Context, fallback: number): number {
+  return Math.min(Math.max(Number(c.req.query('limit') ?? fallback) || fallback, 1), 100);
+}
+
+/** `before=<block>-<index>`: where the previous page of transactions ended. */
+function transactionPosition(value: string | undefined): TransactionPosition | undefined {
+  const match = value?.match(/^(\d+)-(\d+)$/);
+  return match ? { blockNumber: BigInt(match[1]!), index: Number(match[2]) } : undefined;
+}
+
+/** `before=<block>-<log>-<batch>`: where the previous page of token transfers ended. */
+function transferPosition(value: string | undefined): TransferPosition | undefined {
+  const match = value?.match(/^(\d+)-(\d+)-(\d+)$/);
+  return match ? { blockNumber: BigInt(match[1]!), logIndex: Number(match[2]), batchIndex: Number(match[3]) } : undefined;
+}
+
+/** What the API tells about a verified contract; the ABI stays on the server. */
+function contractSummary(contract: EvmVerifiedContract | null) {
+  if (!contract) return null;
+  const { artifact } = contract;
+  return { address: contract.address, match: contract.match, name: artifact.name, sourcePath: artifact.sourcePath, compiler: artifact.compiler };
+}
+
+function addressesIn(frame: EvmCallFrame): string[] {
+  return [...(frame.to ? [frame.to] : []), ...frame.calls.flatMap(addressesIn)];
+}
+
+/** The HTTP API. Page, API and live updates share one port. */
+export function createApp({ chains, storage, live }: AppDeps): Hono {
+  const app = new Hono();
+  const verifiers = new Map(chains.map((chain) => [chain.chain.id, new EvmVerifier(chain, storage)]));
+  const chainOf = (c: Context) => chains.find((adapter) => adapter.chain.id === c.req.param('id'));
+  const unknownChain = (c: Context) => c.json({ error: `Unknown chain ${c.req.param('id')}` }, 404);
+  const notFound = (c: Context, what: string) => c.json({ error: `${what} not found` }, 404);
+  const notAnAddress = (c: Context, value: string) => c.json({ error: `${value} is not an address` }, 400);
+
+  /** The verified contracts among the addresses, by address. Uses stored verifications only, so lists stay fast. */
+  const abisOf = async (chainId: string, addresses: readonly (string | null)[]) => {
+    const wanted = [...new Set(addresses.filter((a): a is string => a !== null))];
+    const contracts = await storage.verifiedContracts(chainId, wanted);
+    return new Map(contracts.map((contract) => [contract.address, contract.artifact.abi]));
+  };
+
+  /** Adds the name of the called function where the receiver is a verified contract. */
+  const withMethods = async (chainId: string, transactions: readonly EvmTransaction[]) => {
+    const abis = await abisOf(chainId, transactions.map((tx) => tx.to));
+    return transactions.map((tx) => {
+      const abi = tx.to ? abis.get(tx.to) : undefined;
+      return { ...tx, methodName: abi ? (decodeCall(tx.input, abi)?.name ?? null) : null };
+    });
+  };
+
+  /** Name, symbol and decimals of the tokens, asked live, by address; tokens that do not answer are left out. */
+  const tokenInfos = async (chain: ChainAdapter, tokens: readonly string[]) => {
+    const infos = await Promise.all([...new Set(tokens)].map((token) => chain.tokenInfo(token).catch(() => null)));
+    return Object.fromEntries(infos.flatMap((info) => (info ? [[info.address, info]] : [])));
+  };
+
+  app.get('/api/health', (c) => c.json({ status: 'ok' }));
+
+  app.get('/api/chains', (c) => c.json(chains.map(({ chain, capabilities }) => ({ ...chain, capabilities }))));
+
+  app.get('/api/chains/:id/blocks', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    return c.json(plain(await storage.latestBlocks(chain.chain.id, limitOf(c, 20))));
+  });
+
+  // A block by number or hash, with its transactions.
+  app.get('/api/chains/:id/blocks/:ref', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const ref = c.req.param('ref').toLowerCase();
+    const id = chain.chain.id;
+    const block = NUMBER.test(ref)
+      ? await storage.block(id, BigInt(ref))
+      : HASH.test(ref)
+        ? await storage.blockByHash(id, ref)
+        : null;
+    if (!block) return notFound(c, `Block ${ref}`);
+    return c.json(plain({ block, transactions: await withMethods(id, await storage.blockTransactions(id, block.number)) }));
+  });
+
+  app.get('/api/chains/:id/transactions', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const id = chain.chain.id;
+    return c.json(plain(await withMethods(id, await storage.latestTransactions(id, limitOf(c, 20)))));
+  });
+
+  // A transaction with its decoded call, its logs (decoded where possible) and its token transfers.
+  app.get('/api/chains/:id/transactions/:hash', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const id = chain.chain.id;
+    const hash = c.req.param('hash').toLowerCase();
+    const transaction = HASH.test(hash) ? await storage.transaction(id, hash) : null;
+    if (!transaction) return notFound(c, `Transaction ${hash}`);
+
+    const verifier = verifiers.get(id)!;
+    const target = transaction.to ?? transaction.createdContract;
+    // A receiver that was not verified yet gets a try against the known artifacts.
+    const contract = target ? await verifier.verified(target).catch(() => null) : null;
+    const logs = await storage.transactionLogs(id, hash);
+    const abis = await abisOf(id, logs.map((log) => log.address));
+    const tokenTransfers = await storage.transactionTokenTransfers(id, hash);
+    return c.json(
+      plain({
+        transaction,
+        contract: contractSummary(contract),
+        call: contract && transaction.to ? decodeCall(transaction.input, contract.artifact.abi) : null,
+        logs: logs.map((log) => ({ ...log, decoded: decodeLog(log.topics, log.data, abis.get(log.address) ?? null) })),
+        tokenTransfers,
+        tokens: await tokenInfos(chain, tokenTransfers.map((t) => t.token))
+      })
+    );
+  });
+
+  // The call tree of a transaction, asked from the node, with decoded calls and revert reasons.
+  app.get('/api/chains/:id/transactions/:hash/trace', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    if (!chain.capabilities.traces) return c.json({ error: `${chain.chain.name} offers no traces` }, 501);
+    const hash = c.req.param('hash').toLowerCase();
+    if (!HASH.test(hash)) return c.json({ error: `${hash} is not a transaction hash` }, 400);
+    const trace = await chain.trace(hash);
+    if (!trace) return notFound(c, `Trace of ${hash}`);
+
+    const verifier = verifiers.get(chain.chain.id)!;
+    const contracts = new Map<string, EvmVerifiedContract>();
+    for (const address of new Set(addressesIn(trace))) {
+      const contract = await verifier.verified(address).catch(() => null);
+      if (contract) contracts.set(address, contract);
+    }
+    const allAbis = [...contracts.values()].map((contract) => contract.artifact.abi);
+    const describe = (frame: EvmCallFrame): unknown => {
+      const own = frame.to ? contracts.get(frame.to) : undefined;
+      return {
+        ...frame,
+        contract: own ? own.artifact.name : null,
+        call: own ? decodeCall(frame.input, own.artifact.abi) : null,
+        // An inner contract's error travels up unchanged, so every known ABI may explain it.
+        revert: frame.error ? decodeRevert(frame.output, own ? [own.artifact.abi, ...allAbis] : allAbis) : null,
+        calls: frame.calls.map(describe)
+      };
+    };
+    return c.json(plain({ trace: describe(trace) }));
+  });
+
+  // An address: its current state, read live from the node, its contract and its transactions page by page.
+  app.get('/api/chains/:id/addresses/:address', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const id = chain.chain.id;
+    const address = c.req.param('address').toLowerCase();
+    if (!ADDRESS.test(address)) return notAnAddress(c, address);
+    const limit = limitOf(c, 25);
+    const transactions = await storage.addressTransactions(id, address, limit, transactionPosition(c.req.query('before')));
+    const last = transactions.at(-1);
+    const next = transactions.length === limit && last ? `${last.blockNumber}-${last.index}` : null;
+    // Without the node the stored transactions are still worth showing.
+    const account = await chain.account(address).catch(() => null);
+    const contract = account?.isContract ? await verifiers.get(id)!.verified(address).catch(() => null) : null;
+    return c.json(
+      plain({
+        address,
+        account,
+        contract: contractSummary(contract),
+        creation: await storage.contractCreation(id, address),
+        tokenStandard: await storage.tokenStandard(id, address),
+        transactions: await withMethods(id, transactions),
+        next
+      })
+    );
+  });
+
+  app.get('/api/chains/:id/addresses/:address/token-transfers', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const address = c.req.param('address').toLowerCase();
+    if (!ADDRESS.test(address)) return notAnAddress(c, address);
+    const limit = limitOf(c, 25);
+    const transfers = await storage.addressTokenTransfers(chain.chain.id, address, limit, transferPosition(c.req.query('before')));
+    const last = transfers.at(-1);
+    const next = transfers.length === limit && last ? `${last.blockNumber}-${last.logIndex}-${last.batchIndex}` : null;
+    return c.json(plain({ transfers, next, tokens: await tokenInfos(chain, transfers.map((t) => t.token)) }));
+  });
+
+  // A token: what it says about itself now, its standard, its holders and its newest transfers.
+  app.get('/api/chains/:id/tokens/:address', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const id = chain.chain.id;
+    const address = c.req.param('address').toLowerCase();
+    if (!ADDRESS.test(address)) return notAnAddress(c, address);
+    const standard = await storage.tokenStandard(id, address);
+    if (!standard) return notFound(c, `Token ${address}`);
+    return c.json(
+      plain({
+        address,
+        standard,
+        info: await chain.tokenInfo(address).catch(() => null),
+        contract: contractSummary(await verifiers.get(id)!.verified(address).catch(() => null)),
+        holders: await storage.tokenHolders(id, address, limitOf(c, 50))
+      })
+    );
+  });
+
+  app.get('/api/chains/:id/tokens/:address/transfers', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const address = c.req.param('address').toLowerCase();
+    if (!ADDRESS.test(address)) return notAnAddress(c, address);
+    const limit = limitOf(c, 25);
+    const transfers = await storage.tokenTransfers(chain.chain.id, address, limit, transferPosition(c.req.query('before')));
+    const last = transfers.at(-1);
+    const next = transfers.length === limit && last ? `${last.blockNumber}-${last.logIndex}-${last.batchIndex}` : null;
+    return c.json(plain({ transfers, next }));
+  });
+
+  // All verified contracts of the chain.
+  app.get('/api/chains/:id/contracts', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    return c.json((await storage.verifiedContracts(chain.chain.id)).map(contractSummary));
+  });
+
+  // Verifies the contract at the address against an uploaded Foundry or Hardhat artifact.
+  app.post(
+    '/api/chains/:id/contracts/:address/verification',
+    bodyLimit({ maxSize: MAX_ARTIFACT_BYTES, onError: (c) => c.json({ error: 'The artifact is larger than 10 MB' }, 413) }),
+    async (c) => {
+      const chain = chainOf(c);
+      if (!chain) return unknownChain(c);
+      const address = c.req.param('address').toLowerCase();
+      if (!ADDRESS.test(address)) return notAnAddress(c, address);
+      let json: unknown;
+      try {
+        json = await c.req.json();
+      } catch {
+        return c.json({ error: 'The body is not JSON' }, 400);
+      }
+      const artifact = parseArtifact(json);
+      if (!artifact) {
+        return c.json({ error: 'Not a Foundry or Hardhat artifact of a deployable contract (abi and deployed bytecode)' }, 400);
+      }
+      if ((await chain.code(address)) === '0x') return c.json({ error: `No contract is deployed at ${address}` }, 422);
+      const contract = await verifiers.get(chain.chain.id)!.verify(address, [artifact]);
+      if (!contract) return c.json({ error: `The deployed code does not match ${artifact.name}` }, 422);
+      return c.json(contractSummary(contract));
+    }
+  );
+
+  // What a search term points at: a block number, a transaction or block hash, or an address.
+  app.get('/api/chains/:id/search', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const term = (c.req.query('q') ?? '').trim().toLowerCase();
+    const id = chain.chain.id;
+    if (NUMBER.test(term) && (await storage.block(id, BigInt(term)))) return c.json({ kind: 'block', id: term });
+    if (HASH.test(term) && (await storage.transaction(id, term))) return c.json({ kind: 'transaction', id: term });
+    if (HASH.test(term) && (await storage.blockByHash(id, term))) return c.json({ kind: 'block', id: term });
+    if (ADDRESS.test(term)) return c.json({ kind: 'address', id: term });
+    return c.json({ error: `Nothing found for "${term}"` }, 404);
+  });
+
+  // Server-sent events: `blocks` for new blocks, `reset` when the chain started again.
+  app.get('/api/chains/:id/stream', (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const id = chain.chain.id;
+    return streamSSE(c, async (stream) => {
+      const unsubscribe = live.subscribe((event) => {
+        if (event.chainId !== id) return;
+        void stream.writeSSE({ event: event.type, data: JSON.stringify(plain(event)) });
+      });
+      stream.onAbort(unsubscribe);
+      while (!stream.aborted) {
+        await stream.writeSSE({ event: 'ping', data: '' });
+        await stream.sleep(15000);
+      }
+      unsubscribe();
+    });
+  });
+
+  return app;
+}

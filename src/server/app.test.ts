@@ -1,0 +1,356 @@
+import { encodeAbiParameters, encodeErrorResult, encodeEventTopics, encodeFunctionData, parseAbi } from 'viem';
+import { describe, expect, it } from 'vitest';
+import type { BlockData, ChainAdapter, EvmAccount, EvmCallFrame, EvmLog } from '../core/index.ts';
+import { ANVIL_CAPABILITIES } from '../families/evm/adapters/anvil/anvil-adapter.ts';
+import { tokenTransfersOf } from '../families/evm/token-transfers.ts';
+import { parseArtifact } from '../families/evm/verification.ts';
+import { EvmVerifier } from '../families/evm/verifier.ts';
+import { MemoryStorage } from '../storage/memory/memory-storage.ts';
+import { createApp } from './app.ts';
+import { LiveHub } from './live.ts';
+
+const chain = { id: 'anvil-local', family: 'evm' as const, name: 'Anvil anvil-local' };
+const ALICE = `0x${'a'.repeat(40)}`;
+const BOB = `0x${'b'.repeat(40)}`;
+const hashOf = (n: bigint, kind: string) => `0x${kind}${n.toString().padStart(63, '0')}`;
+
+/** Block `n`; from block 1 on, each block holds one transfer from Alice to Bob with one log. */
+const block = (n: bigint): BlockData => {
+  const txHash = hashOf(n, 'e');
+  const transactions =
+    n === 0n
+      ? []
+      : [{
+          chainId: chain.id, hash: txHash, blockNumber: n, index: 0, from: ALICE, to: BOB, createdContract: null,
+          value: 10n ** 18n, nonce: Number(n) - 1, input: '0x', status: 'success' as const, gasUsed: 21000n, gasPrice: 1n
+        }];
+  const logs =
+    n === 0n
+      ? []
+      : [{ chainId: chain.id, blockNumber: n, index: 0, transactionHash: txHash, address: BOB, topics: ['0x01'], data: '0x' }];
+  return {
+    family: 'evm',
+    header: {
+      chainId: chain.id,
+      number: n,
+      hash: hashOf(n, 'b'),
+      parentHash: hashOf(n - 1n, 'b'),
+      timestamp: 1700000000 + Number(n),
+      transactionCount: transactions.length
+    },
+    transactions,
+    logs,
+    tokenTransfers: [],
+    contractCreations: []
+  };
+};
+
+const TOKEN = `0x${'c'.repeat(40)}`;
+const TOKEN_ABI = parseAbi([
+  'function transfer(address to, uint256 value) returns (bool)',
+  'event Transfer(address indexed from, address indexed to, uint256 value)',
+  'error NotEnough(uint256 available, uint256 wanted)'
+]);
+/** Deployed code of the token: some code, then Solidity's metadata (a CBOR map and its length). */
+const TOKEN_CODE = `0x6080604052${'a2'}${'11'.repeat(0x32)}0033`;
+const TOKEN_ARTIFACT = {
+  abi: TOKEN_ABI,
+  deployedBytecode: { object: TOKEN_CODE, linkReferences: {}, immutableReferences: {} },
+  metadata: { compiler: { version: '0.8.24' }, settings: { compilationTarget: { 'src/Token.sol': 'Token' } } }
+};
+
+/** Block `n` of a token chain: Alice sends Bob `n` tokens. */
+const tokenBlock = (n: bigint): BlockData => {
+  const hash = hashOf(n, 'f');
+  const logs: EvmLog[] = [{
+    chainId: chain.id, blockNumber: n, index: 0, transactionHash: hash, address: TOKEN,
+    topics: encodeEventTopics({ abi: TOKEN_ABI, eventName: 'Transfer', args: { from: ALICE as `0x${string}`, to: BOB as `0x${string}` } }) as string[],
+    data: encodeAbiParameters([{ type: 'uint256' }], [n])
+  }];
+  return {
+    family: 'evm',
+    header: { chainId: chain.id, number: n, hash: hashOf(n, 'd'), parentHash: hashOf(n - 1n, 'd'), timestamp: 1700000000, transactionCount: 1 },
+    transactions: [{
+      chainId: chain.id, hash, blockNumber: n, index: 0, from: ALICE, to: TOKEN, createdContract: null, value: 0n, nonce: Number(n),
+      input: encodeFunctionData({ abi: TOKEN_ABI, functionName: 'transfer', args: [BOB as `0x${string}`, n] }),
+      status: 'success', gasUsed: 50000n, gasPrice: 1n
+    }],
+    logs,
+    tokenTransfers: tokenTransfersOf(logs),
+    contractCreations: []
+  };
+};
+
+interface Options {
+  account?: (address: string) => Promise<EvmAccount>;
+  trace?: EvmCallFrame | null;
+  traces?: boolean;
+}
+
+function setup({ account, trace = null, traces = true }: Options = {}) {
+  const adapter: ChainAdapter = {
+    chain,
+    capabilities: { ...ANVIL_CAPABILITIES, traces },
+    headNumber: async () => 0n,
+    block: async () => null,
+    blockData: async () => null,
+    account: account ?? (async (address) => ({ address, balance: 7n, nonce: 3, isContract: address === TOKEN })),
+    code: async (address) => (address === TOKEN ? TOKEN_CODE : '0x'),
+    tokenInfo: async (address) => ({ address, name: 'Token', symbol: 'TOK', decimals: 2 }),
+    trace: async () => trace
+  };
+  const storage = new MemoryStorage();
+  const app = createApp({ chains: [adapter], storage, live: new LiveHub() });
+  const get = async (path: string) => {
+    const response = await app.request(path);
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> & unknown[] };
+  };
+  const post = async (path: string, body: string) => {
+    const response = await app.request(path, { method: 'POST', body, headers: { 'content-type': 'application/json' } });
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  };
+  return { adapter, storage, get, post };
+}
+
+async function withBlocks(count: number) {
+  const env = setup();
+  await env.storage.saveBlocks(chain.id, Array.from({ length: count }, (_, i) => block(BigInt(i))));
+  return env;
+}
+
+describe('API', () => {
+  it('reports its health', async () => {
+    expect(await setup().get('/api/health')).toEqual({ status: 200, body: { status: 'ok' } });
+  });
+
+  it('lists the chains with their capabilities', async () => {
+    expect((await setup().get('/api/chains')).body).toEqual([{ ...chain, capabilities: ANVIL_CAPABILITIES }]);
+  });
+
+  it('returns the newest blocks first, with numbers as strings', async () => {
+    const { get } = await withBlocks(4);
+
+    const { body } = await get('/api/chains/anvil-local/blocks?limit=2');
+
+    expect((body as unknown as { number: string }[]).map((b) => b.number)).toEqual(['3', '2']);
+  });
+
+  it('answers 404 for an unknown chain', async () => {
+    expect((await setup().get('/api/chains/unknown/blocks')).status).toBe(404);
+  });
+
+  it('returns a block by number or hash with its transactions', async () => {
+    const { get } = await withBlocks(3);
+
+    const byNumber = await get('/api/chains/anvil-local/blocks/2');
+    const byHash = await get(`/api/chains/anvil-local/blocks/${hashOf(2n, 'b')}`);
+
+    expect(byNumber.body).toMatchObject({ block: { number: '2' }, transactions: [{ value: '1000000000000000000' }] });
+    expect(byHash.body).toEqual(byNumber.body);
+    expect((await get('/api/chains/anvil-local/blocks/9')).status).toBe(404);
+  });
+
+  it('returns a transaction with its logs', async () => {
+    const { get } = await withBlocks(2);
+
+    const { body } = await get(`/api/chains/anvil-local/transactions/${hashOf(1n, 'e')}`);
+
+    expect(body).toMatchObject({ transaction: { from: ALICE, to: BOB }, logs: [{ address: BOB, topics: ['0x01'] }] });
+  });
+
+  it('returns an address with its live state and its transactions page by page', async () => {
+    const { get } = await withBlocks(6);
+
+    const first = await get(`/api/chains/anvil-local/addresses/${BOB.toUpperCase().replace('0X', '0x')}?limit=3`);
+    const second = await get(`/api/chains/anvil-local/addresses/${BOB}?limit=3&before=${String(first.body['next'])}`);
+
+    expect(first.body).toMatchObject({ address: BOB, account: { balance: '7', nonce: 3 }, next: '3-0' });
+    const numbers = (page: typeof first) => (page.body['transactions'] as { blockNumber: string }[]).map((t) => t.blockNumber);
+    expect(numbers(first)).toEqual(['5', '4', '3']);
+    expect(numbers(second)).toEqual(['2', '1']);
+    expect(second.body['next']).toBeNull();
+  });
+
+  it('still returns the stored transactions of an address when the node is down', async () => {
+    const env = setup({ account: () => Promise.reject(new Error('HTTP request failed')) });
+    await env.storage.saveBlocks(chain.id, [block(0n), block(1n)]);
+
+    const { body } = await env.get(`/api/chains/anvil-local/addresses/${ALICE}`);
+
+    expect(body['account']).toBeNull();
+    expect(body['transactions']).toHaveLength(1);
+  });
+
+  it('rejects what is not an address', async () => {
+    expect((await setup().get('/api/chains/anvil-local/addresses/0x1234')).status).toBe(400);
+  });
+
+  it('finds blocks, transactions and addresses', async () => {
+    const { get } = await withBlocks(2);
+    const search = async (q: string) => (await get(`/api/chains/anvil-local/search?q=${q}`)).body;
+
+    expect(await search('1')).toEqual({ kind: 'block', id: '1' });
+    expect(await search(hashOf(1n, 'e'))).toEqual({ kind: 'transaction', id: hashOf(1n, 'e') });
+    expect(await search(hashOf(1n, 'b'))).toEqual({ kind: 'block', id: hashOf(1n, 'b') });
+    expect(await search(ALICE)).toEqual({ kind: 'address', id: ALICE });
+    expect((await get('/api/chains/anvil-local/search?q=nothing')).status).toBe(404);
+  });
+});
+
+describe('API for tokens and contracts', () => {
+  async function withTokenBlocks(count: number, options?: Options) {
+    const env = setup(options);
+    await env.storage.saveBlocks(chain.id, Array.from({ length: count }, (_, i) => tokenBlock(BigInt(i + 1))));
+    return env;
+  }
+
+  const verify = (env: ReturnType<typeof setup>, address: string, artifact: unknown) =>
+    env.post(`/api/chains/anvil-local/contracts/${address}/verification`, JSON.stringify(artifact));
+
+  it('verifies a contract against a matching artifact and lists it', async () => {
+    const env = await withTokenBlocks(1);
+
+    const result = await verify(env, TOKEN, TOKEN_ARTIFACT);
+
+    expect(result).toEqual({
+      status: 200,
+      body: { address: TOKEN, match: 'full', name: 'Token', sourcePath: 'src/Token.sol', compiler: '0.8.24' }
+    });
+    expect((await env.get('/api/chains/anvil-local/contracts')).body).toEqual([result.body]);
+  });
+
+  it('accepts an artifact that differs only in the metadata as a partial match', async () => {
+    const env = setup();
+    const other = { ...TOKEN_ARTIFACT, deployedBytecode: { ...TOKEN_ARTIFACT.deployedBytecode, object: TOKEN_CODE.replace(/1111/, '2222') } };
+
+    expect((await verify(env, TOKEN, other)).body['match']).toBe('partial');
+  });
+
+  it('refuses artifacts that do not fit and says why', async () => {
+    const env = setup();
+    const otherCode = { ...TOKEN_ARTIFACT, deployedBytecode: { object: '0x6080604052fe' } };
+    const notJson = await env.post(`/api/chains/anvil-local/contracts/${TOKEN}/verification`, '{nope');
+
+    expect(notJson.status).toBe(400);
+    expect((await verify(env, TOKEN, { hello: 'world' })).status).toBe(400);
+    expect(await verify(env, BOB, TOKEN_ARTIFACT)).toEqual({ status: 422, body: { error: `No contract is deployed at ${BOB}` } });
+    expect(await verify(env, TOKEN, otherCode)).toEqual({ status: 422, body: { error: 'The deployed code does not match Token' } });
+    expect((await verify(env, '0x12', TOKEN_ARTIFACT)).status).toBe(400);
+  });
+
+  it('decodes the call and the logs of a transaction to a verified contract and lists its token transfers', async () => {
+    const env = await withTokenBlocks(2);
+    await verify(env, TOKEN, TOKEN_ARTIFACT);
+
+    const { body } = await env.get(`/api/chains/anvil-local/transactions/${hashOf(2n, 'f')}`);
+
+    expect(body).toMatchObject({
+      contract: { name: 'Token' },
+      call: { name: 'transfer', signature: 'transfer(address,uint256)', args: [{ name: 'to', value: BOB }, { name: 'value', value: '2' }] },
+      logs: [{ decoded: { name: 'Transfer', args: [{ name: 'from', value: ALICE }, { name: 'to', value: BOB }, { name: 'value', value: '2' }] } }],
+      tokenTransfers: [{ token: TOKEN, standard: 'ERC-20', from: ALICE, to: BOB, value: '2' }]
+    });
+    const list = (await env.get('/api/chains/anvil-local/transactions')).body as unknown as { methodName: string }[];
+    expect(list.map((tx) => tx.methodName)).toEqual(['transfer', 'transfer']);
+  });
+
+  it('decodes well-known events even without a verified contract', async () => {
+    const env = await withTokenBlocks(1);
+
+    const { body } = await env.get(`/api/chains/anvil-local/transactions/${hashOf(1n, 'f')}`);
+
+    expect(body).toMatchObject({ contract: null, call: null, logs: [{ decoded: { name: 'Transfer' } }] });
+  });
+
+  it('shows a token with its holders computed from the transfers', async () => {
+    const env = await withTokenBlocks(3);
+
+    const { body } = await env.get(`/api/chains/anvil-local/tokens/${TOKEN}`);
+
+    // Alice only sent (no mint in this chain), so only Bob holds a positive balance: 1 + 2 + 3.
+    expect(body).toMatchObject({ standard: 'ERC-20', info: { symbol: 'TOK', decimals: 2 }, holders: [{ holder: BOB, balance: '6' }] });
+    expect((await env.get(`/api/chains/anvil-local/tokens/${BOB}`)).status).toBe(404);
+  });
+
+  it('pages the token transfers of an address', async () => {
+    const env = await withTokenBlocks(3);
+
+    const first = await env.get(`/api/chains/anvil-local/addresses/${BOB}/token-transfers?limit=2`);
+    const second = await env.get(`/api/chains/anvil-local/addresses/${BOB}/token-transfers?limit=2&before=${String(first.body['next'])}`);
+
+    const values = (page: typeof first) => (page.body['transfers'] as { value: string }[]).map((t) => t.value);
+    expect(values(first)).toEqual(['3', '2']);
+    expect(first.body['next']).toBe('2-0-0');
+    expect(values(second)).toEqual(['1']);
+  });
+
+  it('marks an address as verified contract and as token', async () => {
+    const env = await withTokenBlocks(1);
+    await verify(env, TOKEN, TOKEN_ARTIFACT);
+
+    const { body } = await env.get(`/api/chains/anvil-local/addresses/${TOKEN}`);
+
+    expect(body).toMatchObject({ contract: { name: 'Token', match: 'full' }, tokenStandard: 'ERC-20' });
+  });
+
+  it('shows which contract created a contract and lists the creating transaction', async () => {
+    const env = setup();
+    const factory = `0x${'e'.repeat(40)}`;
+    const created = tokenBlock(1n);
+    const tx = { ...created.transactions[0]!, to: factory, input: '0x12345678' };
+    await env.storage.saveBlocks(chain.id, [{
+      ...created,
+      transactions: [tx],
+      logs: [],
+      tokenTransfers: [],
+      contractCreations: [{ chainId: chain.id, address: TOKEN, blockNumber: 1n, transactionHash: tx.hash, creator: factory, direct: false }]
+    }]);
+
+    const { body } = await env.get(`/api/chains/anvil-local/addresses/${TOKEN}`);
+
+    expect(body['creation']).toEqual({ chainId: chain.id, address: TOKEN, blockNumber: '1', transactionHash: tx.hash, creator: factory, direct: false });
+    expect((body['transactions'] as { hash: string }[]).map((t) => t.hash)).toEqual([tx.hash]);
+    // The verifier finds it among the created contracts, without anyone opening its page.
+    await env.storage.saveArtifacts([parseArtifact(TOKEN_ARTIFACT)!]);
+    expect(await new EvmVerifier(env.adapter, env.storage).verifyCreatedContracts()).toBe(1);
+    expect((await env.get(`/api/chains/anvil-local/addresses/${TOKEN}`)).body['contract']).toMatchObject({ name: 'Token', match: 'full' });
+  });
+
+  it('explains reverts in the call tree, custom errors of verified contracts included', async () => {
+    const custom = encodeErrorResult({ abi: TOKEN_ABI, errorName: 'NotEnough', args: [1n, 5n] });
+    const trace: EvmCallFrame = {
+      type: 'CALL', from: ALICE, to: BOB, value: 0n, gasUsed: 30000n, input: '0x12345678', output: custom,
+      error: 'execution reverted',
+      calls: [{
+        type: 'CALL', from: BOB, to: TOKEN, value: 0n, gasUsed: 3000n, output: custom, error: 'execution reverted', calls: [],
+        input: encodeFunctionData({ abi: TOKEN_ABI, functionName: 'transfer', args: [ALICE as `0x${string}`, 5n] })
+      }]
+    };
+    const env = setup({ trace });
+    await verify(env, TOKEN, TOKEN_ARTIFACT);
+
+    const { body } = await env.get(`/api/chains/anvil-local/transactions/${hashOf(1n, 'f')}/trace`);
+
+    expect(body).toMatchObject({
+      trace: {
+        contract: null,
+        revert: { name: 'NotEnough', args: [{ name: 'available', value: '1' }, { name: 'wanted', value: '5' }] },
+        calls: [{ contract: 'Token', call: { name: 'transfer' }, revert: { name: 'NotEnough' } }]
+      }
+    });
+  });
+
+  it('decodes require messages without any ABI and answers 501 without traces', async () => {
+    const reason = encodeErrorResult({ abi: parseAbi(['error Error(string)']), errorName: 'Error', args: ['only the minter'] });
+    const trace: EvmCallFrame = {
+      type: 'CALL', from: ALICE, to: BOB, value: 0n, gasUsed: 1n, input: '0x', output: reason, error: 'execution reverted', calls: []
+    };
+    const hash = hashOf(1n, 'f');
+
+    const { body } = await setup({ trace }).get(`/api/chains/anvil-local/transactions/${hash}/trace`);
+
+    expect(body).toMatchObject({ trace: { revert: { name: 'Error', args: [{ value: 'only the minter' }] } } });
+    expect((await setup({ traces: false }).get(`/api/chains/anvil-local/transactions/${hash}/trace`)).status).toBe(501);
+    expect((await setup().get(`/api/chains/anvil-local/transactions/${hash}/trace`)).status).toBe(404);
+  });
+});

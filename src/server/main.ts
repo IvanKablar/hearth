@@ -1,0 +1,70 @@
+import { existsSync } from 'node:fs';
+import { serve } from '@hono/node-server';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { AnvilAdapter } from '../families/evm/adapters/anvil/anvil-adapter.ts';
+import { ArtifactDirectories, EvmVerifier } from '../families/evm/verifier.ts';
+import { Indexer } from '../indexer/indexer.ts';
+import { PostgresStorage } from '../storage/postgres/postgres-storage.ts';
+import { createApp } from './app.ts';
+import { LiveHub } from './live.ts';
+
+// Wiring of the modules. Configuration comes from the environment.
+const port = Number(process.env['HEARTH_PORT'] ?? 7777);
+const anvilRpc = process.env['HEARTH_ANVIL_RPC'] ?? 'http://127.0.0.1:8545';
+const databaseUrl = process.env['HEARTH_DATABASE_URL'] ?? 'postgres://hearth:hearth@127.0.0.1:55432/hearth';
+// Comma-separated artifact directories of Foundry (`out`) or Hardhat (`artifacts`) projects.
+const artifactDirectories = (process.env['HEARTH_ARTIFACTS'] ?? '').split(',').map((d) => d.trim()).filter(Boolean);
+
+const storage = new PostgresStorage(databaseUrl);
+await storage.migrate();
+
+const artifacts = new ArtifactDirectories(artifactDirectories, storage);
+const logArtifacts = (read: { directory: string; artifacts: number }[]) => {
+  for (const { directory, artifacts: count } of read) console.log(`Artifacts: ${count} contracts from ${directory}`);
+};
+const firstRead = await artifacts.refresh();
+logArtifacts(firstRead);
+for (const directory of artifactDirectories) {
+  if (!firstRead.some((read) => read.directory === directory)) console.warn(`Artifacts: ${directory} not found`);
+}
+
+const anvil = new AnvilAdapter('anvil-local', anvilRpc);
+const live = new LiveHub();
+const verifier = new EvmVerifier(anvil, storage);
+
+// Verification steps run one after the other, so the artifacts are never read twice at the same time.
+let verification = Promise.resolve();
+const verifyLater = (step: () => Promise<void>) => {
+  verification = verification.then(step).catch((error: unknown) => console.error(`Verification: ${String(error)}`));
+};
+
+const indexer = new Indexer(anvil, storage, (event) => {
+  live.publish(event);
+  if (event.type !== 'blocks' || event.blocks.every((block) => block.transactionCount === 0)) return;
+  verifyLater(async () => {
+    // New contracts often come with a new build: then every contract not verified yet gets another try.
+    const read = await artifacts.refresh();
+    logArtifacts(read);
+    if (read.length > 0) await verifier.verifyCreatedContracts();
+    else await verifier.verifyCreatedIn(event.blocks);
+  });
+});
+
+const app = createApp({ chains: [anvil], storage, live });
+// The built web app (npm run build:web) on the same port as the API. Paths such as
+// /tx/0x… belong to the web app, so every other page request gets its index.html.
+if (existsSync('web/dist')) {
+  app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
+  app.use('/*', serveStatic({ root: 'web/dist' }));
+  app.get('/*', serveStatic({ path: 'web/dist/index.html' }));
+}
+
+serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, (info) => {
+  console.log(`Hearth listens on http://127.0.0.1:${info.port}, indexing ${anvilRpc}`);
+  indexer.start();
+  // Contracts stored before the artifacts came in.
+  verifyLater(async () => {
+    const count = await verifier.verifyCreatedContracts();
+    if (count > 0) console.log(`Verified ${count} contracts against the artifacts`);
+  });
+});
