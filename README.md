@@ -1,0 +1,101 @@
+# Hearth
+
+A block explorer for local Anvil chains first, built to grow to other EVM chains and later Solana.
+
+## Structure (modular monolith)
+
+```
+src/core/                     chain-independent model and interfaces (ChainAdapter, capabilities)
+src/families/evm/             EVM family: reading over JSON-RPC (viem)
+src/families/evm/adapters/    concrete chains, e.g. anvil/ (dev controls, resets, no archive state)
+src/indexer/                  reads a chain block by block, detects restarts (resets)
+src/storage/                  postgres/ (and memory/ for tests)
+src/server/                   HTTP API; page, API and live updates on one port
+web/                          React single-page app (Vite)
+```
+
+Rules (enforced by `npm run lint`): the core knows no other module; chain families, indexer and storage only know
+the core and not each other; the server wires them; the web app talks to the server over HTTP only. A later Solana family goes to `src/families/svm/`.
+
+## Commands
+
+```
+npm run db:up        # local Postgres on 127.0.0.1:55432
+npm run build:web    # the server then delivers the page on its own port
+npm run server       # API, live updates and page on 127.0.0.1:7777
+npm run web          # web app in development, /api is proxied to the server
+npm run typecheck
+npm run lint
+npm test             # unit tests and an integration test with its own anvil (needs the anvil binary)
+```
+
+Environment of the server: `HEARTH_PORT` (7777), `HEARTH_ANVIL_RPC` (http://127.0.0.1:8545),
+`HEARTH_DATABASE_URL` (postgres://hearth:hearth@127.0.0.1:55432/hearth), `HEARTH_ARTIFACTS` (comma-separated
+artifact directories of Foundry or Hardhat projects, e.g. `../my-project/out,../other/artifacts`; empty by default).
+The Postgres storage test runs when `HEARTH_TEST_DATABASE_URL` is set; point it at a database of its own
+(e.g. `…/hearth_test`), because a new schema version drops the tables a running Hearth reads. The contract test builds
+`test/fixtures/contracts` with `forge build --offline` and is skipped without forge.
+
+## What runs today
+
+The indexer reads every block of the Anvil chain into Postgres (at most 50 per tick, one tick per second):
+the block, its transactions and the logs of their receipts. A block costs two RPC calls however many
+transactions it has (`eth_getBlockByNumber` with transactions, `eth_getBlockReceipts` by block hash); the
+calls of one tick travel together as a JSON-RPC batch. Block, transactions, logs and cursor are written in
+one database transaction.
+
+When Anvil restarts, the stored cursor block no longer exists on the chain; the indexer clears the chain and
+reads it again from genesis. The server sends `blocks` and `reset` as server-sent events.
+
+The web app shows the newest blocks and transactions live, pages for a block, a transaction (with its logs)
+and an address, and a search for block numbers, hashes and addresses. Balance and nonce of an address are read
+live from the node at the latest block only, so no archive node is needed. Transactions of an address are
+paged from a position (`before=<block>-<index>`), not by offset.
+
+Everything in Postgres is derived from the chain. When the tables change, `SCHEMA_VERSION` goes up; on start
+the tables are then dropped and the chain is read again.
+
+Node 24 runs the server's TypeScript directly, so only erasable syntax is allowed and relative imports end in `.ts`.
+
+### Tokens
+
+Token transfers are read from the logs while indexing: `Transfer` with three topics is ERC-20, with four topics
+ERC-721, and `TransferSingle`/`TransferBatch` are ERC-1155 (one entry per token id). Holders are computed from all
+transfers since genesis (received minus sent; for ERC-721 the receiver of each token's last transfer), so no archive
+node and no `balanceOf` per holder is needed. Tokens that change balances without events are shown wrong.
+Name, symbol and decimals are asked from the contract when a page needs them.
+
+### Call traces and revert reasons
+
+The call tree of a transaction comes from `debug_traceTransaction` with the `callTracer`, asked when the page opens it
+(at once for failed transactions). Revert data is decoded as `Error(string)`, `Panic(code)` or a custom error of a
+verified contract; an error raised in an inner call is explained in every frame it passes.
+
+### Contracts created by contracts
+
+Receipts name only the contract a transaction creates itself. Contracts that a contract creates (factories,
+clones) appear only in the call traces. When a chain has `blockTraces` (Anvil), the indexer reads the traces of
+every block with transactions with one `trace_block` call and keeps the creations that were not undone by a
+failing call. That is one more call per such block: nothing on a local node, but on public chains only nodes with
+a trace API answer it, and they cost, so adapters for public chains leave it off unless it is wanted.
+
+Not every created contract is a program: some store data as code (e.g. code that starts with `00`,
+the SSTORE2 pattern). They cannot be verified and stay unverified.
+
+### Contract verification
+
+A contract is verified by comparing its deployed code with a compiled artifact; no compiler runs. Immutables and
+linked library addresses differ by nature, so their ranges (listed in Foundry and Hardhat 3 artifacts) are left out
+on both sides, and so is the own address a deployed library carries in its first bytes. `full` means the code equals the artifact, metadata included; `partial` means only the metadata hash
+differs (e.g. other comments). Hardhat 2 artifacts do not list immutables; contracts with immutables only match
+with Foundry or Hardhat 3 artifacts.
+
+Artifacts come from the `HEARTH_ARTIFACTS` directories (build info and debug files are skipped) or as an
+upload on a contract's page. The directories are read at start and again when a new block with transactions
+arrives and a build has added, removed or rewritten an artifact file since; then every contract not verified yet
+gets another try. Checking costs only a file listing. Contracts are verified when their block is indexed, those
+created by other contracts (factories) included; a contract's page shows who created it in which transaction.
+With a verified contract, calls, logs
+and errors are decoded with its ABI; well-known token events are decoded without one. After a chain reset the
+verifications are forgotten (Anvil reuses addresses), the artifacts stay.
+

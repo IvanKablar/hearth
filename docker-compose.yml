@@ -1,0 +1,15 @@
+# Local Postgres for Hearth. Only reachable from this machine.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: hearth
+      POSTGRES_PASSWORD: hearth
+      POSTGRES_DB: hearth
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - hearth-pg:/var/lib/postgresql/data
+
+volumes:
+  hearth-pg:
