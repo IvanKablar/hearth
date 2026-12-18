@@ -1,0 +1,186 @@
+import { useEffect, useState } from 'react';
+
+// Shapes of the API answers. Large numbers (block numbers, wei) arrive as decimal strings.
+
+export interface Chain {
+  id: string;
+  name: string;
+}
+
+export interface Block {
+  number: string;
+  hash: string;
+  parentHash: string;
+  timestamp: number;
+  transactionCount: number;
+}
+
+export interface Transaction {
+  hash: string;
+  blockNumber: string;
+  index: number;
+  from: string;
+  to: string | null;
+  createdContract: string | null;
+  value: string;
+  nonce: number;
+  input: string;
+  status: 'success' | 'reverted';
+  gasUsed: string;
+  gasPrice: string;
+  /** Name of the called function when the receiver is a verified contract (lists only). */
+  methodName?: string | null;
+}
+
+/** A function call, event or error decoded with an ABI. Values keep their JSON form; numbers are strings. */
+export interface Decoded {
+  name: string;
+  signature: string;
+  args: { name: string; type: string; value: unknown }[];
+}
+
+export interface TokenTransfer {
+  blockNumber: string;
+  logIndex: number;
+  batchIndex: number;
+  transactionHash: string;
+  token: string;
+  standard: 'ERC-20' | 'ERC-721' | 'ERC-1155';
+  from: string;
+  to: string;
+  value: string;
+  tokenId: string | null;
+}
+
+export interface TokenInfo {
+  address: string;
+  name: string | null;
+  symbol: string | null;
+  decimals: number | null;
+}
+
+/** A verified contract as the API describes it. */
+export interface Contract {
+  address: string;
+  match: 'full' | 'partial';
+  name: string;
+  sourcePath: string;
+  compiler: string | null;
+}
+
+export interface CallFrame {
+  type: string;
+  from: string;
+  to: string | null;
+  value: string;
+  gasUsed: string;
+  input: string;
+  output: string | null;
+  error: string | null;
+  contract: string | null;
+  call: Decoded | null;
+  revert: Decoded | null;
+  calls: CallFrame[];
+}
+
+export interface Log {
+  index: number;
+  transactionHash: string;
+  address: string;
+  topics: string[];
+  data: string;
+  decoded?: Decoded | null;
+}
+
+export interface Account {
+  balance: string;
+  nonce: number;
+  isContract: boolean;
+}
+
+export interface BlockDetails {
+  block: Block;
+  transactions: Transaction[];
+}
+
+export interface TransactionDetails {
+  transaction: Transaction;
+  /** The verified contract called or created. */
+  contract: Contract | null;
+  call: Decoded | null;
+  logs: Log[];
+  tokenTransfers: TokenTransfer[];
+  tokens: Record<string, TokenInfo>;
+}
+
+export interface TransferPage {
+  transfers: TokenTransfer[];
+  next: string | null;
+  tokens?: Record<string, TokenInfo>;
+}
+
+export interface TokenDetails {
+  address: string;
+  standard: TokenTransfer['standard'];
+  info: TokenInfo | null;
+  contract: Contract | null;
+  holders: { holder: string; tokenId: string | null; balance: string }[];
+}
+
+/** How a contract came to be: by a transaction, or by another contract during one. */
+export interface ContractCreation {
+  address: string;
+  blockNumber: string;
+  transactionHash: string;
+  creator: string;
+  direct: boolean;
+}
+
+export interface AddressDetails {
+  address: string;
+  /** Null when the node could not be asked. */
+  account: Account | null;
+  contract: Contract | null;
+  /** Null for accounts and for contracts created before the indexed blocks. */
+  creation: ContractCreation | null;
+  /** Set when the address is a token that moved. */
+  tokenStandard: TokenTransfer['standard'] | null;
+  transactions: Transaction[];
+  /** Pass as `before` to get the next page; null on the last page. */
+  next: string | null;
+}
+
+export async function getJson<T>(path: string): Promise<T> {
+  const response = await fetch(path);
+  const body = (await response.json()) as T & { error?: string };
+  if (!response.ok) throw new Error(body.error ?? `${response.status} ${response.statusText}`);
+  return body;
+}
+
+export async function postJson<T>(path: string, body: string): Promise<T> {
+  const response = await fetch(path, { method: 'POST', body, headers: { 'content-type': 'application/json' } });
+  const answer = (await response.json()) as T & { error?: string };
+  if (!response.ok) throw new Error(answer.error ?? `${response.status} ${response.statusText}`);
+  return answer;
+}
+
+export type Loaded<T> = { state: 'loading' } | { state: 'error'; message: string } | { state: 'done'; data: T };
+
+/** Loads `path` and loads again whenever it changes. */
+export function useJson<T>(path: string | null): Loaded<T> {
+  const [loaded, setLoaded] = useState<Loaded<T>>({ state: 'loading' });
+  useEffect(() => {
+    if (!path) return;
+    let current = true;
+    setLoaded({ state: 'loading' });
+    getJson<T>(path)
+      .then((data) => current && setLoaded({ state: 'done', data }))
+      .catch((error: unknown) =>
+        current && setLoaded({ state: 'error', message: error instanceof Error ? error.message : String(error) })
+      );
+    return () => {
+      current = false;
+    };
+  }, [path]);
+  return loaded;
+}

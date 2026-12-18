@@ -1,0 +1,119 @@
+import { formatEther, formatGwei, formatUnits } from 'viem';
+import type { Decoded, TokenInfo, TokenTransfer, Transaction } from './api.ts';
+import { Link } from './router.tsx';
+
+export const shortHash = (hash: string) => `${hash.slice(0, 10)}…${hash.slice(-6)}`;
+
+export const time = (seconds: number) => new Date(seconds * 1000).toLocaleString();
+
+export const ether = (wei: string) => `${formatEther(BigInt(wei))} ETH`;
+
+export const gwei = (wei: string) => `${formatGwei(BigInt(wei))} gwei`;
+
+export const fee = (tx: Transaction) => ether((BigInt(tx.gasUsed) * BigInt(tx.gasPrice)).toString());
+
+/** What a transaction does: deploy a contract, transfer plainly, or call a function (by name when known). */
+export const method = (tx: Transaction) =>
+  !tx.to ? 'deploy' : tx.input.length < 10 ? 'transfer' : (tx.methodName ?? tx.input.slice(0, 10));
+
+/** A token amount in its own units when the decimals are known, e.g. `12.5 HTT`; NFTs by id. */
+export function tokenAmount(transfer: Pick<TokenTransfer, 'standard' | 'value' | 'tokenId'>, info?: TokenInfo | null): string {
+  const symbol = info?.symbol ?? '';
+  if (transfer.standard === 'ERC-721') return `#${transfer.tokenId} ${symbol}`.trim();
+  const amount = info?.decimals != null ? formatUnits(BigInt(transfer.value), info.decimals) : transfer.value;
+  const id = transfer.standard === 'ERC-1155' ? ` of #${transfer.tokenId}` : '';
+  return `${amount} ${symbol}${id}`.replace(/\s+/g, ' ').trim();
+}
+
+export const ADDRESS = /^0x[0-9a-f]{40}$/;
+
+/** A decoded argument: addresses as links, lists and structs as JSON. */
+export function Value({ value }: { value: unknown }) {
+  if (typeof value === 'string' && ADDRESS.test(value)) return <AddressLink address={value} />;
+  if (typeof value === 'string' || typeof value === 'number') return <span className="mono">{value}</span>;
+  if (typeof value === 'boolean') return <span className="mono">{String(value)}</span>;
+  return <pre className="data">{JSON.stringify(value, null, 2)}</pre>;
+}
+
+/** The arguments of a decoded call, event or error. */
+export function Arguments({ decoded }: { decoded: Decoded }) {
+  if (decoded.args.length === 0) return <span className="muted">no arguments</span>;
+  return (
+    <table className="args">
+      <tbody>
+        {decoded.args.map((arg, i) => (
+          <tr key={i}>
+            <td className="mono">{arg.name}</td>
+            <td className="mono muted">{arg.type}</td>
+            <td>
+              <Value value={arg.value} />
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function TokenLink({ token, info }: { token: string; info?: TokenInfo | null }) {
+  return (
+    <Link to={`/token/${token}`} className={info?.symbol ? undefined : 'mono'}>
+      {info?.symbol ?? shortHash(token)}
+    </Link>
+  );
+}
+
+/** A contract's verification as a badge. */
+export function Verified({ match }: { match: 'full' | 'partial' }) {
+  return (
+    <span className="pill success" title={match === 'full' ? 'Same code and metadata as the artifact' : 'Same code; the metadata hash differs'}>
+      Verified · {match} match
+    </span>
+  );
+}
+
+export function AddressLink({ address, current }: { address: string; current?: string }) {
+  if (address === current) return <span className="mono">{shortHash(address)}</span>;
+  return (
+    <Link to={`/address/${address}`} className="mono">
+      {shortHash(address)}
+    </Link>
+  );
+}
+
+export function TxLink({ hash, full }: { hash: string; full?: boolean }) {
+  return (
+    <Link to={`/tx/${hash}`} className="mono">
+      {full ? hash : shortHash(hash)}
+    </Link>
+  );
+}
+
+export function BlockLink({ number }: { number: string }) {
+  return (
+    <Link to={`/block/${number}`} className="num">
+      {number}
+    </Link>
+  );
+}
+
+export function Status({ status }: { status: Transaction['status'] }) {
+  return <span className={`pill ${status}`}>{status === 'success' ? 'Success' : 'Reverted'}</span>;
+}
+
+/** Where a transaction goes: its receiver, or the contract it created. */
+export function Target({ tx, current }: { tx: Transaction; current?: string }) {
+  if (tx.to) return <AddressLink address={tx.to} current={current} />;
+  if (tx.createdContract) {
+    return (
+      <span>
+        <span className="tag">create</span> <AddressLink address={tx.createdContract} current={current} />
+      </span>
+    );
+  }
+  return (
+    <span>
+      <span className="tag">create</span> <span className="muted">failed, no contract</span>
+    </span>
+  );
+}

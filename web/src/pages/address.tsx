@@ -1,0 +1,177 @@
+import { useEffect, useState, type ChangeEvent } from 'react';
+import { getJson, postJson, type AddressDetails, type Chain, type Contract, type TransferPage, type Transaction } from '../api.ts';
+import { AddressLink, ether, TxLink, Verified } from '../format.tsx';
+import { Link } from '../router.tsx';
+import { TransactionTable } from '../transaction-table.tsx';
+import { TransferTable } from '../transfer-table.tsx';
+
+const PAGE = 25;
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Upload of a Foundry or Hardhat artifact; the server compares it with the deployed code. */
+function VerifyForm({ chain, address, onVerified }: { chain: Chain; address: string; onVerified: (c: Contract) => void }) {
+  const [state, setState] = useState<{ busy: boolean; message: string }>({ busy: false, message: '' });
+
+  const upload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setState({ busy: true, message: `Comparing ${file.name} with the deployed code…` });
+    try {
+      onVerified(await postJson<Contract>(`/api/chains/${chain.id}/contracts/${address}/verification`, await file.text()));
+      setState({ busy: false, message: '' });
+    } catch (error) {
+      setState({ busy: false, message: messageOf(error) });
+    }
+  };
+
+  return (
+    <div className="verify">
+      <p>
+        Not verified. Choose the contract's artifact: <span className="mono">out/X.sol/X.json</span> (Foundry) or{' '}
+        <span className="mono">artifacts/contracts/X.sol/X.json</span> (Hardhat). Hearth compares its compiled code with
+        the deployed code; nothing is compiled and the file stays on this machine.
+      </p>
+      <label className="file">
+        <input type="file" accept=".json,application/json" onChange={(e) => void upload(e)} disabled={state.busy} />
+        <span>Choose artifact…</span>
+      </label>
+      {state.message && <p className={state.busy ? 'muted' : 'error'}>{state.message}</p>}
+    </div>
+  );
+}
+
+export function AddressPage({ chain, address }: { chain: Chain; address: string }) {
+  const [details, setDetails] = useState<AddressDetails | null>(null);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [transfers, setTransfers] = useState<TransferPage | null>(null);
+  const [error, setError] = useState('');
+  const base = `/api/chains/${chain.id}/addresses/${address}`;
+
+  useEffect(() => {
+    setDetails(null);
+    setError('');
+    getJson<AddressDetails>(`${base}?limit=${PAGE}`)
+      .then((loaded) => {
+        setDetails(loaded);
+        setTransactions(loaded.transactions);
+      })
+      .catch((e: unknown) => setError(messageOf(e)));
+    getJson<TransferPage>(`${base}/token-transfers?limit=${PAGE}`)
+      .then(setTransfers)
+      .catch(() => setTransfers(null));
+  }, [base]);
+
+  const olderTransactions = () => {
+    if (!details?.next) return;
+    getJson<AddressDetails>(`${base}?limit=${PAGE}&before=${details.next}`)
+      .then((loaded) => {
+        setDetails({ ...details, next: loaded.next });
+        setTransactions((current) => [...current, ...loaded.transactions]);
+      })
+      .catch((e: unknown) => setError(messageOf(e)));
+  };
+
+  const olderTransfers = () => {
+    if (!transfers?.next) return;
+    getJson<TransferPage>(`${base}/token-transfers?limit=${PAGE}&before=${transfers.next}`)
+      .then((loaded) =>
+        setTransfers({
+          transfers: [...transfers.transfers, ...loaded.transfers],
+          next: loaded.next,
+          tokens: { ...transfers.tokens, ...loaded.tokens }
+        })
+      )
+      .catch((e: unknown) => setError(messageOf(e)));
+  };
+
+  if (error) return <p className="error">{error}</p>;
+  if (!details) return <p className="muted">Loading address…</p>;
+  const { account, contract } = details;
+
+  return (
+    <>
+      <h2>
+        {contract ? contract.name : account?.isContract ? 'Contract' : 'Address'}{' '}
+        {details.tokenStandard && <span className="tag">{details.tokenStandard}</span>}
+      </h2>
+      <dl className="facts">
+        <dt>Address</dt>
+        <dd className="mono">{details.address}</dd>
+        {account ? (
+          <>
+            <dt>Balance</dt>
+            <dd className="num">
+              {ether(account.balance)} <span className="muted">now</span>
+            </dd>
+            {!account.isContract && (
+              <>
+                <dt>Sent</dt>
+                <dd className="num">
+                  {account.nonce} {account.nonce === 1 ? 'transaction' : 'transactions'}
+                </dd>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <dt>State</dt>
+            <dd className="muted">The node cannot be reached; balance unknown.</dd>
+          </>
+        )}
+        {details.creation && (
+          <>
+            <dt>Created by</dt>
+            <dd>
+              <AddressLink address={details.creation.creator} />
+              {!details.creation.direct && <span className="muted"> (contract)</span>} in <TxLink hash={details.creation.transactionHash} />
+            </dd>
+          </>
+        )}
+        {contract && (
+          <>
+            <dt>Contract</dt>
+            <dd>
+              <Verified match={contract.match} /> <span className="mono">{contract.sourcePath}</span>
+              {contract.compiler && <span className="muted"> · solc {contract.compiler}</span>}
+            </dd>
+          </>
+        )}
+        {details.tokenStandard && (
+          <>
+            <dt>Token</dt>
+            <dd>
+              <Link to={`/token/${details.address}`}>Holders and transfers</Link>
+            </dd>
+          </>
+        )}
+      </dl>
+      {account?.isContract && !contract && (
+        <VerifyForm chain={chain} address={details.address} onVerified={(verified) => setDetails({ ...details, contract: verified })} />
+      )}
+
+      <section>
+        <h3>Transactions</h3>
+        <TransactionTable transactions={transactions} current={details.address} />
+        {details.next && (
+          <button type="button" className="quiet" onClick={olderTransactions}>
+            Load older transactions
+          </button>
+        )}
+      </section>
+
+      {transfers && transfers.transfers.length > 0 && (
+        <section>
+          <h3>Token transfers</h3>
+          <TransferTable transfers={transfers.transfers} tokens={transfers.tokens} current={details.address} />
+          {transfers.next && (
+            <button type="button" className="quiet" onClick={olderTransfers}>
+              Load older token transfers
+            </button>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
