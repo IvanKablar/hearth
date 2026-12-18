@@ -6,6 +6,7 @@ import { ArtifactDirectories, EvmVerifier } from '../families/evm/verifier.ts';
 import { Indexer } from '../indexer/indexer.ts';
 import { PostgresStorage } from '../storage/postgres/postgres-storage.ts';
 import { createApp } from './app.ts';
+import { DEV_TOKEN_FILE, devTokenFrom } from './dev-token.ts';
 import { LabelFiles } from './labels.ts';
 import { LiveHub } from './live.ts';
 
@@ -17,8 +18,6 @@ const databaseUrl = process.env['HEARTH_DATABASE_URL'] ?? 'postgres://hearth:hea
 const artifactDirectories = (process.env['HEARTH_ARTIFACTS'] ?? '').split(',').map((d) => d.trim()).filter(Boolean);
 // Comma-separated files naming addresses: `KEY=0x…` lines (e.g. a deployment's env output) or JSON `{ "0x…": "Name" }`.
 const labelPaths = (process.env['HEARTH_LABELS'] ?? '').split(',').map((p) => p.trim()).filter(Boolean);
-// Enables the dev controls (time travel, mining, balances, sending as any address). Without it they only read.
-const devToken = process.env['HEARTH_DEV_TOKEN'] || undefined;
 
 const storage = new PostgresStorage(databaseUrl);
 await storage.migrate();
@@ -59,8 +58,15 @@ const labelFiles = new LabelFiles(labelPaths);
 const names = Object.keys(await labelFiles.current()).length;
 if (labelPaths.length > 0) console.log(`Labels: ${names} names from ${labelPaths.join(', ')}`);
 
+// Protects the dev controls (time travel, mining, balances, sending as any address): one token per user, kept in a file.
+const devToken = await devTokenFrom(process.env['HEARTH_DEV_TOKEN'], DEV_TOKEN_FILE);
 const app = createApp({ chains: [anvil], storage, live, labels: () => labelFiles.current(), devToken });
-console.log(devToken ? 'Dev controls: enabled with the token from HEARTH_DEV_TOKEN' : 'Dev controls: read only (set HEARTH_DEV_TOKEN to enable)');
+// The log names the file, not the token: logs may be read by more people than the controls are meant for.
+console.log(
+  process.env['HEARTH_DEV_TOKEN']
+    ? 'Dev controls: token from HEARTH_DEV_TOKEN'
+    : `Dev controls: token in ${DEV_TOKEN_FILE}; open /dev#token=<token> once per browser`
+);
 // The built web app (npm run build:web) on the same port as the API. Paths such as
 // /tx/0x… belong to the web app, so every other page request gets its index.html.
 if (existsSync('web/dist')) {

@@ -40,6 +40,17 @@ export function DevPage({ chain }: { chain: Chain }) {
       .catch((error: unknown) => setMessage({ text: messageOf(error), error: true }));
   }, [base]);
 
+  // Opened as /dev#token=…: keep the token in this browser and take it out of the address bar.
+  useEffect(() => {
+    const given = window.location.hash.match(/^#token=(.+)$/)?.[1];
+    if (!given) return;
+    const value = decodeURIComponent(given).trim();
+    devToken.set(value);
+    setToken(value);
+    setMessage({ text: 'Token saved in this browser.', error: false });
+    window.history.replaceState(null, '', window.location.pathname);
+  }, []);
+
   useEffect(() => {
     load();
     const timer = setInterval(load, 5000);
@@ -88,13 +99,19 @@ export function DevPage({ chain }: { chain: Chain }) {
 
       {!state.enabled && (
         <p className="notice">
-          Read only: start Hearth with <span className="mono">HEARTH_DEV_TOKEN=…</span> to change the chain.
+          Read only: this Hearth has no dev token.
         </p>
       )}
       <form className="token" onSubmit={saveToken}>
         <label className="field">
           <span>Dev token</span>
-          <input type="password" value={token} onChange={(event) => setToken(event.target.value)} autoComplete="off" />
+          <input
+            type="password"
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+            autoComplete="off"
+            title="From ~/.hearth/dev-token on the machine Hearth runs on, unless HEARTH_DEV_TOKEN is set"
+          />
         </label>
         <button type="submit" className="quiet">
           Save

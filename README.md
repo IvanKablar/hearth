@@ -140,9 +140,11 @@ On a chain with dev controls (Anvil) the control panel moves the clock and chang
   dropped.
 - Mine blocks and set an address's ether balance.
 
-Changing needs `HEARTH_DEV_TOKEN`: the page sends it in the `x-hearth-dev-token` header (a custom header, so other
-web pages cannot send requests to the panel without the browser asking first). Without the variable the panel only
-reads. Hearth listens on 127.0.0.1 only.
+Changing needs a token, which the page sends in the `x-hearth-dev-token` header (a custom header, so other web pages
+cannot send requests to the panel without the browser asking first). Hearth creates one at random in
+`~/.hearth/dev-token` at the first start, readable by its user only, and keeps it; `HEARTH_DEV_TOKEN` overrides it. The log
+names the file, not the token. Enter it once per browser in the panel, or open `/dev#token=<token>` (the part after `#`
+stays in the browser and is never sent). Hearth listens on 127.0.0.1 only.
 
 ### Write contract (dev chains)
 
