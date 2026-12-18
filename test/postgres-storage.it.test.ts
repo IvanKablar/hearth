@@ -1,0 +1,174 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { BlockData, BlockHeader, TokenStandard } from '../src/core/index.ts';
+import { PostgresStorage } from '../src/storage/postgres/postgres-storage.ts';
+
+// Needs the local Postgres (npm run db:up); skipped when HEARTH_TEST_DATABASE_URL is not set.
+const url = process.env['HEARTH_TEST_DATABASE_URL'];
+const chainId = `it-${Date.now()}`;
+
+const header = (number: bigint): BlockHeader => ({
+  chainId,
+  number,
+  hash: `0x${number}`,
+  parentHash: `0x${number - 1n}`,
+  timestamp: 1700000000 + Number(number),
+  transactionCount: number === 0n ? 0 : 1
+});
+
+/** Block `n`; from block 1 on with one transaction from 0xa to 0xb that emitted one log. */
+const block = (number: bigint): BlockData => ({
+  family: 'evm',
+  header: header(number),
+  transactions:
+    number === 0n
+      ? []
+      : [{
+          chainId, hash: `0xt${number}`, blockNumber: number, index: 0, from: '0xa', to: '0xb', createdContract: null,
+          value: 2n ** 200n, nonce: Number(number), input: '0x1234', status: 'reverted', gasUsed: 21000n, gasPrice: 7n
+        }],
+  logs:
+    number === 0n
+      ? []
+      : [{ chainId, blockNumber: number, index: 0, transactionHash: `0xt${number}`, address: '0xb', topics: ['0x1', '0x2'], data: '0xff' }],
+  tokenTransfers: [],
+  contractCreations: []
+});
+
+describe.skipIf(!url)('PostgresStorage (integration)', () => {
+  let storage: PostgresStorage;
+
+  beforeAll(async () => {
+    storage = new PostgresStorage(url!);
+    await storage.migrate();
+  });
+
+  afterAll(async () => {
+    await storage.clearChain(chainId);
+    await storage.close();
+  });
+
+  it('stores blocks, moves the cursor and returns the newest first', async () => {
+    await storage.saveBlocks(chainId, [block(0n), block(1n), block(2n)]);
+
+    expect(await storage.cursor(chainId)).toEqual({ number: 2n, hash: '0x2' });
+    expect(await storage.latestBlocks(chainId, 2)).toEqual([header(2n), header(1n)]);
+  });
+
+  it('returns transactions and logs exactly as stored, even values beyond 64 bits', async () => {
+    expect(await storage.transaction(chainId, '0xt1')).toEqual(block(1n).transactions[0]);
+    expect(await storage.transactionLogs(chainId, '0xt1')).toEqual(block(1n).logs);
+    expect(await storage.blockByHash(chainId, '0x2')).toEqual(header(2n));
+  });
+
+  it('pages the transactions of an address from a position', async () => {
+    const page = await storage.addressTransactions(chainId, '0xb', 1);
+    const next = await storage.addressTransactions(chainId, '0xb', 1, { blockNumber: page[0]!.blockNumber, index: 0 });
+
+    expect(page.map((tx) => tx.hash)).toEqual(['0xt2']);
+    expect(next.map((tx) => tx.hash)).toEqual(['0xt1']);
+  });
+
+  it('stores contract creations, direct and by contracts, and finds them by block range', async () => {
+    const creation = (address: string, number: bigint, direct: boolean) =>
+      ({ chainId, address, blockNumber: number, transactionHash: `0xt${number}`, creator: direct ? '0xa' : '0xb', direct });
+    await storage.saveBlocks(chainId, [
+      { ...block(3n), contractCreations: [creation('0xc3', 3n, true)] },
+      { ...block(4n), contractCreations: [creation('0xc4', 4n, false), creation('0xd4', 4n, false)] }
+    ]);
+
+    expect(await storage.createdContracts(chainId)).toEqual(['0xc3', '0xc4', '0xd4']);
+    expect(await storage.createdContracts(chainId, { from: 4n, to: 4n })).toEqual(['0xc4', '0xd4']);
+    expect(await storage.contractCreation(chainId, '0xc4')).toEqual(creation('0xc4', 4n, false));
+    expect(await storage.contractCreation(chainId, '0xff')).toBeNull();
+    // The creating transaction belongs to the created contract's transactions.
+    expect((await storage.addressTransactions(chainId, '0xd4', 10)).map((tx) => tx.hash)).toEqual(['0xt4']);
+  });
+
+  it('forgets the chain after a reset', async () => {
+    await storage.clearChain(chainId);
+
+    expect(await storage.cursor(chainId)).toBeNull();
+    expect(await storage.latestBlocks(chainId, 10)).toEqual([]);
+    expect(await storage.createdContracts(chainId)).toEqual([]);
+  });
+});
+
+describe.skipIf(!url)('PostgresStorage tokens and verification (integration)', () => {
+  const tokenChain = `${chainId}-tokens`;
+  const ZERO = `0x${'0'.repeat(40)}`;
+  const [A, B, C] = ['0xa', '0xb', '0xc'].map((p) => p.padEnd(42, p.slice(2)));
+  let storage: PostgresStorage;
+  let logIndex = 0;
+
+  const transfer = (token: string, standard: TokenStandard, from: string, to: string, value: bigint, tokenId: bigint | null, batchIndex = 0) => ({
+    chainId: tokenChain, blockNumber: 1n, logIndex: batchIndex === 0 ? logIndex++ : logIndex - 1, batchIndex,
+    transactionHash: '0xtt', token, standard, from, to, value, tokenId
+  });
+
+  beforeAll(async () => {
+    storage = new PostgresStorage(url!);
+    await storage.migrate();
+    const transfers = [
+      transfer('0x20', 'ERC-20', ZERO, A!, 100n, null),
+      transfer('0x20', 'ERC-20', A!, B!, 30n, null),
+      transfer('0x20', 'ERC-20', B!, C!, 10n, null),
+      transfer('0x721', 'ERC-721', ZERO, A!, 1n, 1n),
+      transfer('0x721', 'ERC-721', ZERO, A!, 1n, 2n),
+      transfer('0x721', 'ERC-721', A!, B!, 1n, 1n),
+      transfer('0x1155', 'ERC-1155', ZERO, A!, 5n, 1n),
+      transfer('0x1155', 'ERC-1155', A!, B!, 2n, 1n),
+      transfer('0x1155', 'ERC-1155', A!, B!, 4n, 9n, 1)
+    ];
+    await storage.saveBlocks(tokenChain, [
+      { family: 'evm', header: { ...header(0n), chainId: tokenChain }, transactions: [], logs: [], tokenTransfers: [], contractCreations: [] },
+      { family: 'evm', header: { ...header(1n), chainId: tokenChain }, transactions: [], logs: [], tokenTransfers: transfers, contractCreations: [] }
+    ]);
+  });
+
+  afterAll(async () => {
+    await storage.clearChain(tokenChain);
+    await storage.close();
+  });
+
+  it('computes holders from transfers for each standard', async () => {
+    expect(await storage.tokenHolders(tokenChain, '0x20', 10)).toEqual([
+      { holder: A, tokenId: null, balance: 70n },
+      { holder: B, tokenId: null, balance: 20n },
+      { holder: C, tokenId: null, balance: 10n }
+    ]);
+    expect(await storage.tokenHolders(tokenChain, '0x721', 10)).toEqual([
+      { holder: A, tokenId: null, balance: 1n },
+      { holder: B, tokenId: null, balance: 1n }
+    ]);
+    expect(await storage.tokenHolders(tokenChain, '0x1155', 10)).toEqual([
+      { holder: B, tokenId: 9n, balance: 4n },
+      { holder: A, tokenId: 1n, balance: 3n },
+      { holder: B, tokenId: 1n, balance: 2n }
+    ]);
+    expect(await storage.tokenStandard(tokenChain, '0x721')).toBe('ERC-721');
+  });
+
+  it('pages token transfers from a position, batches included', async () => {
+    const first = await storage.addressTokenTransfers(tokenChain, B!, 2);
+    const rest = await storage.addressTokenTransfers(tokenChain, B!, 10, first.at(-1));
+
+    expect(first.map((t) => [t.logIndex, t.batchIndex])).toEqual([[7, 1], [7, 0]]);
+    expect(rest.map((t) => [t.logIndex, t.batchIndex])).toEqual([[5, 0], [2, 0], [1, 0]]);
+  });
+
+  it('keeps artifacts but forgets verifications when the chain is reset', async () => {
+    const artifact = {
+      id: `it-${Date.now()}`, name: 'Counter', sourcePath: 'src/Counter.sol', compiler: '0.8.24',
+      abi: [{ type: 'function', name: 'f', inputs: [] }], runtimeCode: '0x6080', maskedRanges: [{ start: 1, length: 1 }]
+    };
+    await storage.saveArtifacts([artifact]);
+    await storage.saveVerifiedContract(tokenChain, A!, artifact.id, 'partial');
+
+    expect(await storage.verifiedContract(tokenChain, A!)).toEqual({ chainId: tokenChain, address: A, match: 'partial', artifact });
+    expect(await storage.verifiedContracts(tokenChain, [])).toEqual([]);
+
+    await storage.clearChain(tokenChain);
+    expect(await storage.verifiedContract(tokenChain, A!)).toBeNull();
+    expect((await storage.artifacts()).some((a) => a.id === artifact.id)).toBe(true);
+  });
+});
