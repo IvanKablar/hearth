@@ -1,0 +1,195 @@
+import { BlockNotFoundError, createPublicClient, erc20Abi, http, type Address, type PublicClient } from 'viem';
+import type {
+  BlockData,
+  BlockHeader,
+  ChainAdapter,
+  ChainCapabilities,
+  ChainRef,
+  EvmAccount,
+  EvmCallFrame,
+  EvmLog,
+  EvmTokenInfo,
+  EvmTransaction
+} from '../../core/index.ts';
+import { contractCreationsOf, type BlockTrace } from './contract-creations.ts';
+import { tokenTransfersOf } from './token-transfers.ts';
+
+/** A call frame as `debug_traceTransaction` with the `callTracer` returns it. */
+interface RawFrame {
+  type: string;
+  from: string;
+  to?: string;
+  value?: string;
+  gasUsed: string;
+  input: string;
+  output?: string;
+  error?: string;
+  calls?: RawFrame[];
+}
+
+const lower = (hex: string) => hex.toLowerCase();
+
+/**
+ * Reads an EVM chain over JSON-RPC. Adapters for concrete chains set the capabilities.
+ *
+ * A block costs two calls however many transactions it has: the block with its
+ * transactions and all receipts of the block at once. With `capabilities.blockTraces`
+ * a block with transactions costs a third: its traces, to find contracts that contracts
+ * create. Calls made at the same time travel in one HTTP request (JSON-RPC batch).
+ */
+export class EvmAdapter implements ChainAdapter {
+  readonly chain: ChainRef;
+  readonly capabilities: ChainCapabilities;
+  protected readonly client: PublicClient;
+
+  constructor(chain: ChainRef, capabilities: ChainCapabilities, rpcUrl: string) {
+    this.chain = chain;
+    this.capabilities = capabilities;
+    this.client = createPublicClient({ transport: http(rpcUrl, { batch: true }) });
+  }
+
+  headNumber(): Promise<bigint> {
+    return this.client.getBlockNumber({ cacheTime: 0 });
+  }
+
+  async block(number: bigint): Promise<BlockHeader | null> {
+    try {
+      const block = await this.client.getBlock({ blockNumber: number });
+      return this.header(block.number, block.hash, block.parentHash, block.timestamp, block.transactions.length);
+    } catch (error) {
+      if (error instanceof BlockNotFoundError) return null;
+      throw error;
+    }
+  }
+
+  async blockData(number: bigint): Promise<BlockData | null> {
+    let block;
+    try {
+      block = await this.client.getBlock({ blockNumber: number, includeTransactions: true });
+    } catch (error) {
+      if (error instanceof BlockNotFoundError) return null;
+      throw error;
+    }
+    // By hash, so the receipts belong to exactly this block even if the chain restarted meanwhile.
+    const withTraces = this.capabilities.blockTraces && block.transactions.length > 0;
+    const [receipts, traces] = await Promise.all([
+      this.client.getBlockReceipts({ blockHash: block.hash }),
+      withTraces ? this.blockTraces(block.number) : null
+    ]);
+    // The trace API only takes a number; if the chain restarted in between, the traces belong to another block.
+    if (traces?.some((trace) => trace.blockHash && lower(trace.blockHash) !== lower(block.hash))) {
+      throw new Error(`Block ${number} changed while it was read`);
+    }
+    const receiptOf = new Map(receipts.map((receipt) => [lower(receipt.transactionHash), receipt]));
+
+    const transactions: EvmTransaction[] = block.transactions.map((tx, position) => {
+      const receipt = receiptOf.get(lower(tx.hash));
+      if (!receipt) throw new Error(`Block ${number}: no receipt for transaction ${tx.hash}`);
+      return {
+        chainId: this.chain.id,
+        hash: lower(tx.hash),
+        blockNumber: block.number,
+        index: tx.transactionIndex ?? position,
+        from: lower(tx.from),
+        to: tx.to ? lower(tx.to) : null,
+        createdContract: receipt.contractAddress ? lower(receipt.contractAddress) : null,
+        value: tx.value,
+        nonce: tx.nonce,
+        input: tx.input,
+        status: receipt.status,
+        gasUsed: receipt.gasUsed,
+        gasPrice: receipt.effectiveGasPrice
+      };
+    });
+
+    const logs: EvmLog[] = receipts.flatMap((receipt) =>
+      receipt.logs.map((log, position) => ({
+        chainId: this.chain.id,
+        blockNumber: block.number,
+        index: log.logIndex ?? position,
+        transactionHash: lower(receipt.transactionHash),
+        address: lower(log.address),
+        topics: log.topics.map(lower),
+        data: log.data
+      }))
+    );
+
+    return {
+      family: 'evm',
+      header: this.header(block.number, block.hash, block.parentHash, block.timestamp, transactions.length),
+      transactions,
+      logs,
+      tokenTransfers: tokenTransfersOf(logs),
+      contractCreations: contractCreationsOf(transactions, traces)
+    };
+  }
+
+  private request(method: string, params: unknown[]): Promise<unknown> {
+    // Trace and debug methods are not in viem's typed RPC schema.
+    return (this.client.request as (args: { method: string; params: unknown[] }) => Promise<unknown>)({ method, params });
+  }
+
+  private async blockTraces(number: bigint): Promise<BlockTrace[]> {
+    return (await this.request('trace_block', [`0x${number.toString(16)}`])) as BlockTrace[];
+  }
+
+  async account(address: string): Promise<EvmAccount> {
+    const target = address as Address;
+    const [balance, nonce, code] = await Promise.all([
+      this.client.getBalance({ address: target }),
+      this.client.getTransactionCount({ address: target }),
+      this.client.getCode({ address: target })
+    ]);
+    return { address: lower(address), balance, nonce, isContract: code !== undefined && code !== '0x' };
+  }
+
+  async code(address: string): Promise<string> {
+    return (await this.client.getCode({ address: address as Address })) ?? '0x';
+  }
+
+  async tokenInfo(address: string): Promise<EvmTokenInfo> {
+    const read = <T>(functionName: 'name' | 'symbol' | 'decimals') =>
+      this.client.readContract({ address: address as Address, abi: erc20Abi, functionName }) as Promise<T>;
+    const [name, symbol, decimals] = await Promise.allSettled([read<string>('name'), read<string>('symbol'), read<number>('decimals')]);
+    return {
+      address: lower(address),
+      name: name.status === 'fulfilled' ? name.value : null,
+      symbol: symbol.status === 'fulfilled' ? symbol.value : null,
+      decimals: decimals.status === 'fulfilled' ? Number(decimals.value) : null
+    };
+  }
+
+  async trace(hash: string): Promise<EvmCallFrame | null> {
+    // geth, Anvil and others answer it the same way.
+    let raw: RawFrame;
+    try {
+      raw = (await this.request('debug_traceTransaction', [hash, { tracer: 'callTracer' }])) as RawFrame;
+    } catch (error) {
+      if (error instanceof Error && /not found/i.test(error.message)) return null;
+      throw error;
+    }
+    const frame = (f: RawFrame): EvmCallFrame => ({
+      type: f.type,
+      from: lower(f.from),
+      to: f.to ? lower(f.to) : null,
+      value: BigInt(f.value ?? '0x0'),
+      gasUsed: BigInt(f.gasUsed),
+      input: f.input,
+      output: f.output ?? null,
+      error: f.error ?? null,
+      calls: (f.calls ?? []).map(frame)
+    });
+    return frame(raw);
+  }
+
+  private header(number: bigint, hash: string, parentHash: string, timestamp: bigint, count: number): BlockHeader {
+    return {
+      chainId: this.chain.id,
+      number,
+      hash: lower(hash),
+      parentHash: lower(parentHash),
+      timestamp: Number(timestamp),
+      transactionCount: count
+    };
+  }
+}
