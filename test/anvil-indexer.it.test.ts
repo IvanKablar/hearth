@@ -1,35 +1,12 @@
-import { spawn, type ChildProcess } from 'node:child_process';
-import { createServer } from 'node:net';
+import type { ChildProcess } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ChainEvent } from '../src/core/index.ts';
 import { Indexer } from '../src/indexer/indexer.ts';
 import { MemoryStorage } from '../src/storage/memory/memory-storage.ts';
 import { AnvilAdapter } from '../src/families/evm/adapters/anvil/anvil-adapter.ts';
+import { startAnvil, stopAnvil } from './anvil.ts';
 
 // Runs against a real `anvil` binary on a free port of its own; never touches another node.
-
-function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => resolve(port));
-    });
-  });
-}
-
-async function startAnvil(port: number): Promise<ChildProcess> {
-  const anvil = spawn('anvil', ['--host', '127.0.0.1', '--port', String(port), '--silent'], { stdio: 'ignore' });
-  for (let i = 0; i < 50; i++) {
-    try {
-      await rpc(port, 'eth_blockNumber');
-      return anvil;
-    } catch {
-      await new Promise((r) => setTimeout(r, 100));
-    }
-  }
-  throw new Error('anvil did not start');
-}
 
 async function rpc(port: number, method: string, params: unknown[] = []): Promise<unknown> {
   const response = await fetch(`http://127.0.0.1:${port}`, {
@@ -38,14 +15,6 @@ async function rpc(port: number, method: string, params: unknown[] = []): Promis
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
   });
   return ((await response.json()) as { result: unknown }).result;
-}
-
-async function stopAnvil(anvil: ChildProcess): Promise<void> {
-  if (anvil.exitCode !== null) return;
-  await new Promise((resolve) => {
-    anvil.once('exit', resolve);
-    anvil.kill();
-  });
 }
 
 describe('Anvil (integration)', () => {
@@ -57,8 +26,9 @@ describe('Anvil (integration)', () => {
   });
 
   it('indexes mined blocks and starts again after Anvil restarts', async () => {
-    const port = await freePort();
-    anvil = await startAnvil(port);
+    const started = await startAnvil();
+    const { port } = started;
+    anvil = started.process;
     await rpc(port, 'anvil_mine', ['0x4']);
 
     const storage = new MemoryStorage();
@@ -70,7 +40,8 @@ describe('Anvil (integration)', () => {
 
     // A restarted Anvil has a new genesis and fewer blocks.
     await stopAnvil(anvil);
-    anvil = await startAnvil(port);
+    // The same port, as a restarted node keeps its address.
+    anvil = (await startAnvil(port)).process;
     await rpc(port, 'anvil_mine', ['0x1']);
     await indexer.tick();
 
@@ -79,8 +50,9 @@ describe('Anvil (integration)', () => {
   }, 20000);
 
   it('stores transfers, contract creations and their logs, and reads accounts live', async () => {
-    const port = await freePort();
-    anvil = await startAnvil(port);
+    const started = await startAnvil();
+    const { port } = started;
+    anvil = started.process;
     const [sender, receiver] = (await rpc(port, 'eth_accounts')) as string[];
     // Init code that emits one log with topic 0x2a and deploys no code: PUSH1 2a PUSH1 0 PUSH1 0 LOG1 STOP.
     const transfer = (await rpc(port, 'eth_sendTransaction', [{ from: sender, to: receiver, value: '0x1' }])) as string;
