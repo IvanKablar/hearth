@@ -126,6 +126,23 @@ export interface FunctionGas {
   maxGas: string;
 }
 
+/** A state variable as read now; struct members nested. */
+export interface StorageVariable {
+  label: string;
+  type: string;
+  slot: string;
+  offset: number;
+  value: string | boolean | null;
+  note: string | null;
+  members?: StorageVariable[];
+}
+
+export interface StorageView {
+  /** False when the build gave no storage layout. */
+  layout: boolean;
+  variables: StorageVariable[];
+}
+
 /** A page of the events an address emitted. */
 export interface LogPage {
   logs: Log[];

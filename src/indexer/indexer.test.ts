@@ -94,6 +94,10 @@ class FakeChain implements ChainAdapter {
   async call(): Promise<CallResult> {
     return { success: true, output: '0x', error: null };
   }
+
+  async storageAt(): Promise<string> {
+    return `0x${'0'.repeat(64)}`;
+  }
 }
 
 function setup(blocks: number) {

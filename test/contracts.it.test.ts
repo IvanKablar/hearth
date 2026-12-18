@@ -212,6 +212,21 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     expect(list.find((tx) => tx.hash === hashes['mint'])?.methodName).toBe('mint');
   });
 
+  it('reads the state of a contract by the storage layout of its artifact', async () => {
+    const [owner] = accounts as [string];
+    const store = (await receipt(await send(owner, null, artifact('HearthTestStore').bytecode.object))).contractAddress.toLowerCase();
+
+    const { layout, variables } = (await api(`/addresses/${store}/storage`)) as { layout: boolean; variables: { label: string; value: unknown; note: string | null; members?: { label: string; value: unknown }[] }[] };
+
+    expect(layout).toBe(true);
+    expect(Object.fromEntries(variables.map((v) => [v.label, v.value ?? v.note]))).toEqual({
+      small: '7', flag: true, owner, mode: '1', delta: '-3', tag: '0xdeadbeef', shortText: 'short',
+      longText: 'a text longer than thirty-one bytes, so it lives in slots of its own',
+      span: null, list: '2 items, not listed', points: 'mapping: its entries cannot be listed'
+    });
+    expect(variables.find((v) => v.label === 'span')!.members!.map((m) => [m.label, m.value])).toEqual([['start', '1'], ['end', '2'], ['keeper', owner]]);
+  });
+
   it('sends writing calls from a node account and, impersonated, from any address', async () => {
     const [owner] = accounts as [string];
     const app = createApp({ chains: [adapter], storage, live: new LiveHub(), devToken: 'test-token' });

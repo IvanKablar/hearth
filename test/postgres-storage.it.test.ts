@@ -196,7 +196,8 @@ describe.skipIf(!url)('PostgresStorage tokens and verification (integration)', (
   it('keeps artifacts but forgets verifications when the chain is reset', async () => {
     const artifact = {
       id: `it-${Date.now()}`, name: 'Counter', sourcePath: 'src/Counter.sol', compiler: '0.8.24',
-      abi: [{ type: 'function', name: 'f', inputs: [] }], runtimeCode: '0x6080', maskedRanges: [{ start: 1, length: 1 }]
+      abi: [{ type: 'function', name: 'f', inputs: [] }], runtimeCode: '0x6080', maskedRanges: [{ start: 1, length: 1 }],
+      storageLayout: { storage: [{ label: 'x', slot: '0', offset: 0, type: 't_uint8' }], types: { t_uint8: { encoding: 'inplace' as const, label: 'uint8', numberOfBytes: '1' } } }
     };
     await storage.saveArtifacts([artifact]);
     await storage.saveVerifiedContract(tokenChain, A!, artifact.id, 'partial');

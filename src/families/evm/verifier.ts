@@ -1,7 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import type { BlockHeader, ChainAdapter, EvmArtifact, EvmVerifiedContract, Storage } from '../../core/index.ts';
-import { matchCode, parseArtifact } from './verification.ts';
+import type { BlockHeader, ChainAdapter, EvmArtifact, EvmVerifiedContract, Storage, StorageLayout } from '../../core/index.ts';
+import { matchCode, parseArtifact, storageLayoutOf } from './verification.ts';
 
 /**
  * Reads all Foundry or Hardhat artifacts below a directory (`out/` or `artifacts/`).
@@ -10,15 +10,52 @@ import { matchCode, parseArtifact } from './verification.ts';
 export async function readArtifactFiles(directory: string): Promise<EvmArtifact[]> {
   const files = await artifactFiles(directory);
   const artifacts: EvmArtifact[] = [];
+  const layouts = new HardhatLayouts(directory);
   for (const file of files) {
     try {
-      const artifact = parseArtifact(JSON.parse(await readFile(join(directory, file), 'utf8')), basename(file, '.json'));
-      if (artifact) artifacts.push(artifact);
+      const json = JSON.parse(await readFile(join(directory, file), 'utf8')) as Record<string, unknown>;
+      const artifact = parseArtifact(json, basename(file, '.json'));
+      if (!artifact) continue;
+      artifacts.push(artifact.storageLayout ? artifact : { ...artifact, storageLayout: await layouts.of(json) });
     } catch {
       // Not JSON or not an artifact.
     }
   }
   return artifacts;
+}
+
+/**
+ * Storage layouts from Hardhat 3's build info (`build-info/<id>.output.json`), where Hardhat keeps them
+ * when the build asked for them. Each output is read once; outputs without layouts are not parsed at all.
+ */
+class HardhatLayouts {
+  private readonly directory: string;
+  private readonly outputs = new Map<string, Promise<Record<string, Record<string, { storageLayout?: unknown }>> | null>>();
+
+  constructor(directory: string) {
+    this.directory = directory;
+  }
+
+  async of(artifact: Record<string, unknown>): Promise<StorageLayout | null> {
+    const { buildInfoId, inputSourceName, contractName } = artifact;
+    if (typeof buildInfoId !== 'string' || typeof inputSourceName !== 'string' || typeof contractName !== 'string') return null;
+    if (!/^[\w.-]+$/.test(buildInfoId)) return null;
+    if (!this.outputs.has(buildInfoId)) this.outputs.set(buildInfoId, this.read(buildInfoId));
+    const contracts = await this.outputs.get(buildInfoId)!;
+    return storageLayoutOf(contracts?.[inputSourceName]?.[contractName]?.storageLayout);
+  }
+
+  private async read(id: string) {
+    try {
+      const text = await readFile(join(this.directory, 'build-info', `${id}.output.json`), 'utf8');
+      // Outputs can be many megabytes; one without any layout is not worth parsing.
+      if (!text.includes('"storageLayout"')) return null;
+      const json = JSON.parse(text) as { output?: { contracts?: unknown } };
+      return (json.output?.contracts ?? null) as Record<string, Record<string, { storageLayout?: unknown }>> | null;
+    } catch {
+      return null;
+    }
+  }
 }
 
 async function artifactFiles(directory: string): Promise<string[]> {

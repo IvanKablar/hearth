@@ -162,6 +162,8 @@ export interface ChainAdapter {
   trace(hash: string): Promise<EvmCallFrame | null>;
   /** Runs a call against the latest state without sending a transaction. A revert is a result, not an error. */
   call(request: CallRequest): Promise<CallResult>;
+  /** The 32-byte word in a storage slot of the address now, as hex. */
+  storageAt(address: string, slot: bigint): Promise<string>;
   /** Present exactly when `capabilities.devControls` is set. */
   readonly dev?: DevControls;
 }

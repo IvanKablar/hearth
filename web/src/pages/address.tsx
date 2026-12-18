@@ -1,7 +1,7 @@
-import { useContext, useEffect, useState, type ChangeEvent } from 'react';
-import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type FunctionGas, type LogPage, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
+import { Fragment, useContext, useEffect, useState, type ChangeEvent } from 'react';
+import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type FunctionGas, type LogPage, type StorageVariable, type StorageView, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
 import { ReadFunctions, WriteFunctions } from '../contract-functions.tsx';
-import { AddressLink, Arguments, BlockLink, ether, LabelsContext, tokenAmount, TokenLink, TxLink, Verified } from '../format.tsx';
+import { AddressLink, Arguments, BlockLink, ether, LabelsContext, tokenAmount, TokenLink, TxLink, Value, Verified } from '../format.tsx';
 import { Link } from '../router.tsx';
 import { TransactionTable } from '../transaction-table.tsx';
 import { TransferTable } from '../transfer-table.tsx';
@@ -43,6 +43,33 @@ function VerifyForm({ chain, address, onVerified }: { chain: Chain; address: str
   );
 }
 
+/** State variables as table rows, struct members indented below their struct. */
+function StorageRows({ variables, depth = 0 }: { variables: StorageVariable[]; depth?: number }) {
+  return (
+    <>
+      {variables.map((variable) => (
+        <Fragment key={`${variable.slot}-${variable.offset}-${variable.label}`}>
+          <tr>
+            <td className="mono" style={{ paddingLeft: `${0.75 + depth * 1.25}rem` }}>
+              {variable.label}
+            </td>
+            <td className="mono muted">{variable.type}</td>
+            <td className="wrap">
+              {variable.value !== null && <Value value={typeof variable.value === 'boolean' ? variable.value : String(variable.value)} />}
+              {variable.note && <span className="muted"> {variable.note}</span>}
+            </td>
+            <td className="num muted">
+              {variable.slot}
+              {variable.offset > 0 && `:${variable.offset}`}
+            </td>
+          </tr>
+          {variable.members && <StorageRows variables={variable.members} depth={depth + 1} />}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
 export function AddressPage({ chain, address }: { chain: Chain; address: string }) {
   const [details, setDetails] = useState<AddressDetails | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -52,6 +79,8 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
   const [holdings, setHoldings] = useState<TokenBalances | null>(null);
   const [events, setEvents] = useState<LogPage | null>(null);
   const [gas, setGas] = useState<FunctionGas[] | null>(null);
+  const [storageView, setStorageView] = useState<StorageView | null>(null);
+  const [storageError, setStorageError] = useState('');
   const name = useContext(LabelsContext)[address.toLowerCase()];
   const base = `/api/chains/${chain.id}/addresses/${address}`;
   const verified = details?.contract?.address ?? null;
@@ -196,6 +225,50 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
         <section>
           <h3>Read contract</h3>
           <ReadFunctions chain={chain} address={details.address} functions={functions.reads} />
+        </section>
+      )}
+
+      {functions && (
+        <section>
+          <h3>Storage</h3>
+          {!storageView ? (
+            <>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => {
+                  setStorageError('');
+                  getJson<StorageView>(`${base}/storage`)
+                    .then(setStorageView)
+                    .catch((e: unknown) => setStorageError(messageOf(e)));
+                }}
+              >
+                Read the state variables
+              </button>
+              {storageError && <p className="error">{storageError}</p>}
+            </>
+          ) : !storageView.layout ? (
+            <p className="muted narrow">
+              The build gave no storage layout. Foundry: <span className="mono">extra_output = ["storageLayout"]</span>;
+              Hardhat: add <span className="mono">storageLayout</span> to the <span className="mono">outputSelection</span>.
+            </p>
+          ) : (
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Variable</th>
+                    <th>Type</th>
+                    <th>Value now</th>
+                    <th>Slot</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <StorageRows variables={storageView.variables} />
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
       )}
 

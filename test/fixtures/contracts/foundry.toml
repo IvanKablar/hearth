@@ -5,6 +5,8 @@ out = "out"
 cache_path = "cache"
 solc_version = "0.8.24"
 offline = true
+# Storage layouts in the artifacts, for the storage view.
+extra_output = ["storageLayout"]
 
 [lint]
 lint_on_build = false

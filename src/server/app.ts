@@ -15,6 +15,7 @@ import type {
 } from '../core/index.ts';
 import { ArgumentError, contractFunctions, decodeResult, encodeCall, findFunction } from '../families/evm/contract-io.ts';
 import { decodeCall, decodeLog, decodeRevert, signatureOf } from '../families/evm/decode.ts';
+import { readStorage } from '../families/evm/storage-layout.ts';
 import { parseArtifact } from '../families/evm/verification.ts';
 import { EvmVerifier } from '../families/evm/verifier.ts';
 import type { LiveHub } from './live.ts';
@@ -396,6 +397,19 @@ export function createApp({ chains, storage, live, labels, devToken }: AppDeps):
       }
     }
   );
+
+  // The state variables of a verified contract, read now by the storage layout of its artifact.
+  app.get('/api/chains/:id/addresses/:address/storage', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const address = c.req.param('address').toLowerCase();
+    if (!ADDRESS.test(address)) return notAnAddress(c, address);
+    const contract = await verifiers.get(chain.chain.id)!.verified(address).catch(() => null);
+    if (!contract) return notFound(c, `Verified contract ${address}`);
+    const layout = contract.artifact.storageLayout;
+    if (!layout) return c.json({ layout: false, variables: [] });
+    return c.json({ layout: true, variables: await readStorage(layout, (slot) => chain.storageAt(address, slot)) });
+  });
 
   // Gas per called function of a contract, from the transactions sent straight to it; named with its ABI when verified.
   app.get('/api/chains/:id/addresses/:address/gas', async (c) => {

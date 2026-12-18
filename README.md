@@ -150,3 +150,11 @@ On a dev chain the page of a verified contract also lists its writing functions.
 latest state (`eth_call` from the chosen sender); one that would revert is not sent and its error is shown. Otherwise
 it goes out from an account the node signs for or, impersonated (`anvil_impersonateAccount`), from any address, which
 then needs ether for the gas. Sending needs the dev token like the control panel.
+
+### Storage
+
+When the build gave a storage layout (Foundry: `extra_output = ["storageLayout"]`; Hardhat: `storageLayout` in the
+`outputSelection`, read from the build info), the page of a verified contract reads its state variables by name, also
+those without a getter: packed values, strings and byte arrays (long ones from their data slots, up to 1 KB), structs
+member by member. Mappings cannot be listed and dynamic arrays show their length. Cost: one `eth_getStorageAt` per slot,
+on request.

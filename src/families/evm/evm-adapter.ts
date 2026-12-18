@@ -168,6 +168,11 @@ export class EvmAdapter implements ChainAdapter {
     }
   }
 
+  async storageAt(address: string, slot: bigint): Promise<string> {
+    const word = await this.client.getStorageAt({ address: address as Address, slot: quantity(slot) as `0x${string}` });
+    return (word ?? `0x${'0'.repeat(64)}`).toLowerCase();
+  }
+
   protected request(method: string, params: unknown[]): Promise<unknown> {
     // Trace and debug methods are not in viem's typed RPC schema.
     return (this.client.request as (args: { method: string; params: unknown[] }) => Promise<unknown>)({ method, params });

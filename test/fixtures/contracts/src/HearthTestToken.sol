@@ -70,3 +70,34 @@ library HearthTestLib {
         return 2 * value;
     }
 }
+
+/// State of every kind the storage view decodes: packed values, an enum, a struct, strings, an array, a mapping.
+contract HearthTestStore {
+    enum Mode { Off, On, Paused }
+
+    struct Span {
+        uint64 start;
+        uint64 end;
+        address keeper;
+    }
+
+    uint8 public small = 7;
+    bool public flag = true;
+    address public owner;
+    Mode public mode = Mode.On;
+    int16 public delta = -3;
+    bytes4 public tag = 0xdeadbeef;
+    string public shortText = "short";
+    string public longText = "a text longer than thirty-one bytes, so it lives in slots of its own";
+    Span public span;
+    uint256[] public list;
+    mapping(address => uint256) public points;
+
+    constructor() {
+        owner = msg.sender;
+        span = Span(1, 2, msg.sender);
+        list.push(10);
+        list.push(20);
+        points[msg.sender] = 5;
+    }
+}

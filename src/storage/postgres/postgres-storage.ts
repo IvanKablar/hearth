@@ -16,6 +16,7 @@ import type {
   EvmVerifiedContract,
   LogPosition,
   Storage,
+  StorageLayout,
   TokenStandard,
   TransactionPosition,
   TransferPosition,
@@ -27,7 +28,7 @@ import type {
  * version the tables are dropped and the indexer reads the chain again. Artifacts are
  * dropped as well and come back from the artifact directories at the next start.
  */
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const ZERO = `0x${'0'.repeat(40)}`;
 
@@ -120,7 +121,8 @@ const SCHEMA = `
     compiler      text,
     abi           text NOT NULL,
     runtime_code  text NOT NULL,
-    masked_ranges text NOT NULL
+    masked_ranges text NOT NULL,
+    storage_layout text
   );
 
   CREATE TABLE verified_contracts (
@@ -172,6 +174,7 @@ interface ArtifactRow {
   abi: string;
   runtime_code: string;
   masked_ranges: string;
+  storage_layout: string | null;
 }
 
 interface BlockRow {
@@ -288,7 +291,8 @@ function toArtifact(row: ArtifactRow): EvmArtifact {
     compiler: row.compiler,
     abi: JSON.parse(row.abi) as unknown[],
     runtimeCode: row.runtime_code,
-    maskedRanges: JSON.parse(row.masked_ranges) as CodeRange[]
+    maskedRanges: JSON.parse(row.masked_ranges) as CodeRange[],
+    storageLayout: row.storage_layout === null ? null : (JSON.parse(row.storage_layout) as StorageLayout)
   };
 }
 
@@ -653,7 +657,8 @@ export class PostgresStorage implements Storage {
       compiler: artifact.compiler,
       abi: JSON.stringify(artifact.abi),
       runtime_code: artifact.runtimeCode,
-      masked_ranges: JSON.stringify(artifact.maskedRanges)
+      masked_ranges: JSON.stringify(artifact.maskedRanges),
+      storage_layout: artifact.storageLayout ? JSON.stringify(artifact.storageLayout) : null
     }));
     for (let i = 0; i < rows.length; i += CHUNK) {
       await this.sql`INSERT INTO artifacts ${this.sql(rows.slice(i, i + CHUNK))} ON CONFLICT (id) DO NOTHING`;

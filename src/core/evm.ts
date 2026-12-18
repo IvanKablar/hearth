@@ -143,6 +143,32 @@ export interface CodeRange {
   readonly length: number;
 }
 
+/** Where solc keeps a contract's state variables (its `storageLayout` output). */
+export interface StorageLayout {
+  readonly storage: readonly StorageEntry[];
+  /** Keyed by the type ids the entries name, e.g. `t_uint256`. */
+  readonly types: Readonly<Record<string, StorageType>>;
+}
+
+export interface StorageEntry {
+  readonly label: string;
+  /** Slot number as a decimal string; relative to the struct for struct members. */
+  readonly slot: string;
+  /** Byte offset inside the slot, counted from the right. */
+  readonly offset: number;
+  readonly type: string;
+}
+
+export interface StorageType {
+  readonly encoding: 'inplace' | 'mapping' | 'dynamic_array' | 'bytes';
+  /** E.g. `uint256`, `struct Counter.State`, `mapping(address => uint256)`. */
+  readonly label: string;
+  /** Decimal string. */
+  readonly numberOfBytes: string;
+  readonly members?: readonly StorageEntry[];
+  readonly base?: string;
+}
+
 /** A compiled contract from Foundry or Hardhat, the reference a deployed contract is verified against. */
 export interface EvmArtifact {
   /** Source path, contract name and a hash of the code. */
@@ -157,6 +183,8 @@ export interface EvmArtifact {
   readonly runtimeCode: string;
   /** Ranges that are left out when comparing code. */
   readonly maskedRanges: readonly CodeRange[];
+  /** Null when the build did not ask solc for it (Foundry: `extra_output`; Hardhat: `outputSelection`). */
+  readonly storageLayout: StorageLayout | null;
 }
 
 /**

@@ -102,9 +102,10 @@ interface Options {
   dev?: DevControls;
   block?: (number: bigint) => Promise<BlockHeader | null>;
   devToken?: string;
+  storageAt?: (address: string, slot: bigint) => Promise<string>;
 }
 
-function setup({ account, trace = null, traces = true, call, dev, block: blockOf, devToken }: Options = {}) {
+function setup({ account, trace = null, traces = true, call, dev, block: blockOf, devToken, storageAt }: Options = {}) {
   const adapter: ChainAdapter = {
     chain,
     capabilities: { ...ANVIL_CAPABILITIES, traces },
@@ -116,6 +117,7 @@ function setup({ account, trace = null, traces = true, call, dev, block: blockOf
     tokenInfo: async (address) => ({ address, name: 'Token', symbol: 'TOK', decimals: 2 }),
     trace: async () => trace,
     call: call ?? (async () => ({ success: true, output: '0x', error: null })),
+    storageAt: storageAt ?? (async () => `0x${'0'.repeat(64)}`),
     ...(dev ? { dev } : {})
   };
   const storage = new MemoryStorage();
@@ -324,6 +326,20 @@ describe('API for tokens and contracts', () => {
       ],
       next: null
     });
+  });
+
+  it('reads the state variables of a verified contract by its storage layout, or says the build has none', async () => {
+    const layout = { storage: [{ label: 'supply', slot: '0', offset: 0, type: 't_uint256' }], types: { t_uint256: { encoding: 'inplace', label: 'uint256', numberOfBytes: '32' } } };
+    const env = await withTokenBlocks(1, { storageAt: async (_address, slot) => `0x${(slot === 0n ? 1234n : 0n).toString(16).padStart(64, '0')}` });
+    await verify(env, TOKEN, TOKEN_ARTIFACT);
+    expect((await env.get(`/api/chains/anvil-local/addresses/${TOKEN}/storage`)).body).toEqual({ layout: false, variables: [] });
+
+    const withLayout = await withTokenBlocks(1, { storageAt: async (_address, slot) => `0x${(slot === 0n ? 1234n : 0n).toString(16).padStart(64, '0')}` });
+    await verify(withLayout, TOKEN, { ...TOKEN_ARTIFACT, storageLayout: layout });
+    expect((await withLayout.get(`/api/chains/anvil-local/addresses/${TOKEN}/storage`)).body).toEqual({
+      layout: true, variables: [{ label: 'supply', type: 'uint256', slot: '0', offset: 0, value: '1234', note: null }]
+    });
+    expect((await withLayout.get(`/api/chains/anvil-local/addresses/${BOB}/storage`)).status).toBe(404);
   });
 
   it('sums the gas per called function and names it with the ABI', async () => {

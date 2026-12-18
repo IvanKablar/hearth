@@ -1,5 +1,5 @@
 import { keccak256, stringToHex } from 'viem';
-import type { CodeRange, EvmArtifact, VerificationMatch } from '../../core/index.ts';
+import type { CodeRange, EvmArtifact, StorageLayout, VerificationMatch } from '../../core/index.ts';
 
 type Json = Record<string, unknown>;
 
@@ -21,12 +21,18 @@ function artifactOf(
   compiler: string | null,
   abi: unknown[],
   runtimeCode: string,
-  maskedRanges: CodeRange[]
+  maskedRanges: CodeRange[],
+  storageLayout: StorageLayout | null
 ): EvmArtifact | null {
   // Interfaces and abstract contracts have no runtime code; nothing can be deployed from them.
   if (!/^0x[0-9a-fA-F_$]{2,}$/.test(runtimeCode)) return null;
   const hash = keccak256(stringToHex(runtimeCode.toLowerCase())).slice(2, 14);
-  return { id: `${sourcePath}:${name}:${hash}`, name, sourcePath, compiler, abi, runtimeCode, maskedRanges };
+  return { id: `${sourcePath}:${name}:${hash}`, name, sourcePath, compiler, abi, runtimeCode, maskedRanges, storageLayout };
+}
+
+/** A solc `storageLayout` output, or null when the value is none. */
+export function storageLayoutOf(value: unknown): StorageLayout | null {
+  return isObject(value) && Array.isArray(value['storage']) && isObject(value['types']) ? (value as unknown as StorageLayout) : null;
 }
 
 /**
@@ -57,7 +63,8 @@ export function parseArtifact(json: unknown, fileName = 'Contract'): EvmArtifact
       compiler,
       abi,
       code,
-      [...rangesIn(deployed['linkReferences']), ...rangesIn(deployed['immutableReferences'])]
+      [...rangesIn(deployed['linkReferences']), ...rangesIn(deployed['immutableReferences'])],
+      storageLayoutOf(json['storageLayout'])
     );
   }
 
@@ -71,7 +78,9 @@ export function parseArtifact(json: unknown, fileName = 'Contract'): EvmArtifact
       version ? `${version[1]}.${version[2]}.${version[3]}` : null,
       abi,
       deployed,
-      [...rangesIn(json['deployedLinkReferences']), ...rangesIn(json['immutableReferences'])]
+      [...rangesIn(json['deployedLinkReferences']), ...rangesIn(json['immutableReferences'])],
+      // Hardhat keeps the layout in the build info, not in the artifact; the directory reader adds it.
+      null
     );
   }
   return null;
