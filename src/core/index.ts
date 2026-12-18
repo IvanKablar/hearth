@@ -1,0 +1,195 @@
+/**
+ * Core of Hearth: the chain-independent model and the interfaces every chain
+ * family implements. The core knows no chain family, adapter or server code.
+ * The data model of each family sits next to it (evm.ts) because storage,
+ * server and UI need it, while only that family's adapters produce it.
+ */
+
+import type {
+  EvmAccount,
+  EvmArtifact,
+  EvmCallFrame,
+  EvmContractCreation,
+  EvmLog,
+  EvmTokenHolder,
+  EvmTokenInfo,
+  EvmTokenTransfer,
+  EvmTransaction,
+  EvmVerifiedContract,
+  TokenStandard,
+  VerificationMatch
+} from './evm.ts';
+
+export type * from './evm.ts';
+
+/** Chain families with a data model of their own. */
+export type ChainFamily = 'evm' | 'svm';
+
+/** What a chain offers. The core and the UI only show what a chain supports. */
+export interface ChainCapabilities {
+  /** Dev controls such as mining, time travel and snapshots (local dev chains). */
+  readonly devControls: boolean;
+  /** Call traces of transactions. */
+  readonly traces: boolean;
+  /**
+   * The call traces of a whole block in one call. The indexer uses them to find contracts that
+   * contracts create, at one more call per block with transactions. Cheap on a local node; on
+   * public chains only nodes with a trace API answer it, which costs, so it stays off there by default.
+   */
+  readonly blockTraces: boolean;
+  /** State of old blocks (archive node). */
+  readonly archiveState: boolean;
+  /** Finality levels the chain reports, e.g. `finalized`; empty when it has none. */
+  readonly finality: readonly string[];
+  /** Blocks can be replaced by a reorg. */
+  readonly reorgs: boolean;
+  /** The whole chain can start again from genesis (local dev chains). */
+  readonly resets: boolean;
+}
+
+/** A chain Hearth reads. */
+export interface ChainRef {
+  /** Hearth's id of the chain, e.g. `anvil-local`. */
+  readonly id: string;
+  readonly family: ChainFamily;
+  readonly name: string;
+}
+
+/** A block (EVM) or slot (SVM) as far as every family has it. */
+export interface BlockHeader {
+  readonly chainId: string;
+  readonly number: bigint;
+  readonly hash: string;
+  readonly parentHash: string;
+  /** Unix time in seconds. */
+  readonly timestamp: number;
+  readonly transactionCount: number;
+}
+
+/** An EVM block with its transactions and the logs of their receipts. */
+export interface EvmBlockData {
+  readonly family: 'evm';
+  readonly header: BlockHeader;
+  readonly transactions: readonly EvmTransaction[];
+  readonly logs: readonly EvmLog[];
+  /** Token movements read from the standard events among the logs. */
+  readonly tokenTransfers: readonly EvmTokenTransfer[];
+  /**
+   * Contracts created in the block. Those of transactions come from the receipts; those that
+   * contracts create only with `capabilities.blockTraces`.
+   */
+  readonly contractCreations: readonly EvmContractCreation[];
+}
+
+/** A block with everything the indexer stores for it. Each family adds its own shape here. */
+export type BlockData = EvmBlockData;
+
+/** The current state of an account, read live from the node and never stored. */
+export type Account = EvmAccount;
+
+/** Reads one chain. Each chain family brings its own implementation. */
+export interface ChainAdapter {
+  readonly chain: ChainRef;
+  readonly capabilities: ChainCapabilities;
+  headNumber(): Promise<bigint>;
+  /** The block header with this number, or null when the chain has none (yet). */
+  block(number: bigint): Promise<BlockHeader | null>;
+  /** The block with its transactions and logs, or null when the chain has none (yet). */
+  blockData(number: bigint): Promise<BlockData | null>;
+  /** The account as it is now. Only the latest state, so it works without an archive node. */
+  account(address: string): Promise<Account>;
+  /** The code deployed at the address now; `0x` when there is none. */
+  code(address: string): Promise<string>;
+  /** Name, symbol and decimals of a token contract, asked now. */
+  tokenInfo(address: string): Promise<EvmTokenInfo>;
+  /** The call tree of a transaction; only when `capabilities.traces` is set. Null when the node does not know it. */
+  trace(hash: string): Promise<EvmCallFrame | null>;
+}
+
+/** How far the indexer has read a chain: the last stored block. */
+export interface ChainCursor {
+  readonly number: bigint;
+  readonly hash: string;
+}
+
+/** Blocks `from` to `to`, both included. */
+export interface BlockRange {
+  readonly from: bigint;
+  readonly to: bigint;
+}
+
+/** Where a transaction sits in the chain. A page of transactions continues before such a position. */
+export interface TransactionPosition {
+  readonly blockNumber: bigint;
+  readonly index: number;
+}
+
+/** Where a token transfer sits in the chain. A page of transfers continues before such a position. */
+export interface TransferPosition {
+  readonly blockNumber: bigint;
+  readonly logIndex: number;
+  readonly batchIndex: number;
+}
+
+/** Stores what the indexer reads and answers the explorer's questions. */
+export interface Storage {
+  cursor(chainId: string): Promise<ChainCursor | null>;
+  /** Stores consecutive blocks with their transactions and logs and moves the cursor to the last one. */
+  saveBlocks(chainId: string, blocks: readonly BlockData[]): Promise<void>;
+  /** Deletes everything stored for the chain, e.g. after the chain was reset. */
+  clearChain(chainId: string): Promise<void>;
+  /** The newest blocks, newest first. */
+  latestBlocks(chainId: string, limit: number): Promise<BlockHeader[]>;
+  block(chainId: string, number: bigint): Promise<BlockHeader | null>;
+  blockByHash(chainId: string, hash: string): Promise<BlockHeader | null>;
+  /** The transactions of a block in block order. */
+  blockTransactions(chainId: string, number: bigint): Promise<EvmTransaction[]>;
+  /** The newest transactions, newest first. */
+  latestTransactions(chainId: string, limit: number): Promise<EvmTransaction[]>;
+  transaction(chainId: string, hash: string): Promise<EvmTransaction | null>;
+  /** The logs of a transaction in log order. */
+  transactionLogs(chainId: string, hash: string): Promise<EvmLog[]>;
+  /**
+   * Transactions sent by, sent to or creating the address (directly or through a contract), newest first.
+   * With `before`, the page continues after the last transaction of the previous page.
+   */
+  addressTransactions(
+    chainId: string,
+    address: string,
+    limit: number,
+    before?: TransactionPosition
+  ): Promise<EvmTransaction[]>;
+  /** Addresses of the contracts created on the chain, oldest first; with `blocks`, only those created in that range. */
+  createdContracts(chainId: string, blocks?: BlockRange): Promise<string[]>;
+  /** How the contract at the address was created, or null when no stored block created it. */
+  contractCreation(chainId: string, address: string): Promise<EvmContractCreation | null>;
+
+  /** Token transfers of a transaction in log order. */
+  transactionTokenTransfers(chainId: string, hash: string): Promise<EvmTokenTransfer[]>;
+  /** Token transfers from or to the address, newest first. */
+  addressTokenTransfers(
+    chainId: string,
+    address: string,
+    limit: number,
+    before?: TransferPosition
+  ): Promise<EvmTokenTransfer[]>;
+  /** Transfers of one token, newest first. */
+  tokenTransfers(chainId: string, token: string, limit: number, before?: TransferPosition): Promise<EvmTokenTransfer[]>;
+  /** The standard of a token as seen in its transfers; null when it never moved. */
+  tokenStandard(chainId: string, token: string): Promise<TokenStandard | null>;
+  /** Current holders computed from all transfers, largest first; the zero address is left out. */
+  tokenHolders(chainId: string, token: string, limit: number): Promise<EvmTokenHolder[]>;
+
+  /** Stores compiled contracts; an artifact with the same id is replaced. */
+  saveArtifacts(artifacts: readonly EvmArtifact[]): Promise<void>;
+  artifacts(): Promise<EvmArtifact[]>;
+  saveVerifiedContract(chainId: string, address: string, artifactId: string, match: VerificationMatch): Promise<void>;
+  verifiedContract(chainId: string, address: string): Promise<EvmVerifiedContract | null>;
+  /** The verified contracts among the addresses, or all verified contracts of the chain without addresses. */
+  verifiedContracts(chainId: string, addresses?: readonly string[]): Promise<EvmVerifiedContract[]>;
+}
+
+/** What the indexer reports, e.g. to the live updates. */
+export type ChainEvent =
+  | { readonly type: 'blocks'; readonly chainId: string; readonly blocks: readonly BlockHeader[] }
+  | { readonly type: 'reset'; readonly chainId: string };
