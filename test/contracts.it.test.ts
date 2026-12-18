@@ -1,0 +1,183 @@
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { encodeDeployData, encodeFunctionData, getContractAddress, type Abi, type Hex } from 'viem';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AnvilAdapter } from '../src/families/evm/adapters/anvil/anvil-adapter.ts';
+import { EvmVerifier, readArtifactFiles } from '../src/families/evm/verifier.ts';
+import { Indexer } from '../src/indexer/indexer.ts';
+import { createApp } from '../src/server/app.ts';
+import { LiveHub } from '../src/server/live.ts';
+import { MemoryStorage } from '../src/storage/memory/memory-storage.ts';
+
+// Builds the test contracts with forge (offline, cached compiler) and runs them on an `anvil` of its own.
+const FIXTURES = join(import.meta.dirname, 'fixtures', 'contracts');
+
+function hasForge(): boolean {
+  try {
+    execFileSync('forge', ['--version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve) => {
+    const server = createServer();
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
+  let anvil: ChildProcess;
+  let port: number;
+  let api: (path: string) => Promise<Record<string, unknown>>;
+  const hashes: Record<string, string> = {};
+  let token = '';
+  let caller = '';
+  let factory = '';
+  let library = '';
+  /** Tokens the factory created: kept by `create`, kept by `createTwice`, undone in `createTwice`. */
+  let created: [string, string, string] = ['', '', ''];
+  let accounts: string[] = [];
+
+  const rpc = async (method: string, params: unknown[] = []): Promise<unknown> => {
+    const response = await fetch(`http://127.0.0.1:${port}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+    });
+    return ((await response.json()) as { result: unknown }).result;
+  };
+  const send = (from: string, to: string | null, data: Hex) =>
+    rpc('eth_sendTransaction', [{ from, ...(to ? { to } : {}), data, gas: '0x200000' }]) as Promise<string>;
+  const receipt = (hash: string) => rpc('eth_getTransactionReceipt', [hash]) as Promise<{ contractAddress: string; status: string }>;
+  const artifact = (name: string) =>
+    JSON.parse(readFileSync(join(FIXTURES, 'out', 'HearthTestToken.sol', `${name}.json`), 'utf8')) as { abi: Abi; bytecode: { object: Hex } };
+
+  beforeAll(async () => {
+    execFileSync('forge', ['build', '--offline', '--root', FIXTURES], { stdio: 'ignore' });
+    port = await freePort();
+    anvil = spawn('anvil', ['--host', '127.0.0.1', '--port', String(port), '--silent'], { stdio: 'ignore' });
+    for (let i = 0; i < 50 && (await rpc('eth_blockNumber').catch(() => null)) === null; i++) await new Promise((r) => setTimeout(r, 100));
+    accounts = (await rpc('eth_accounts')) as string[];
+    const [owner, other, third] = accounts as [string, string, string];
+
+    const tokenArtifact = artifact('HearthTestToken');
+    const callerArtifact = artifact('HearthTestCaller');
+    const call = (functionName: string, args: unknown[]) => encodeFunctionData({ abi: tokenArtifact.abi, functionName, args });
+    token = (await receipt(await send(owner, null, encodeDeployData({ ...tokenArtifact, bytecode: tokenArtifact.bytecode.object, args: [1000n] })))).contractAddress;
+    caller = (await receipt(await send(owner, null, callerArtifact.bytecode.object))).contractAddress;
+    hashes['transfer'] = await send(owner, token, call('transfer', [other, 300n]));
+    hashes['overspend'] = await send(owner, caller, encodeFunctionData({ abi: callerArtifact.abi, functionName: 'overspend', args: [token] }));
+    hashes['foreignMint'] = await send(other, token, call('mint', [third, 5n]));
+    hashes['mint'] = await send(owner, token, call('mint', [third, 7n]));
+
+    const factoryArtifact = artifact('HearthTestFactory');
+    const make = (functionName: string) => encodeFunctionData({ abi: factoryArtifact.abi, functionName, args: [50n] });
+    factory = (await receipt(await send(owner, null, factoryArtifact.bytecode.object))).contractAddress;
+    library = (await receipt(await send(owner, null, artifact('HearthTestLib').bytecode.object))).contractAddress;
+    hashes['create'] = await send(owner, factory, make('create'));
+    hashes['createAndFail'] = await send(owner, factory, make('createAndFail'));
+    hashes['createTwice'] = await send(owner, factory, make('createTwice'));
+    // A contract's first creation uses nonce 1; an undone creation gives its nonce back.
+    const byFactory = (nonce: bigint) => getContractAddress({ from: factory as Hex, nonce }).toLowerCase();
+    created = [byFactory(1n), byFactory(2n), byFactory(3n)];
+
+    const adapter = new AnvilAdapter('test', `http://127.0.0.1:${port}`);
+    const storage = new MemoryStorage();
+    await new Indexer(adapter, storage, () => {}).tick();
+    await storage.saveArtifacts(await readArtifactFiles(join(FIXTURES, 'out')));
+    await new EvmVerifier(adapter, storage).verifyCreatedContracts();
+    const app = createApp({ chains: [adapter], storage, live: new LiveHub() });
+    api = async (path) => (await (await app.request(`/api/chains/test${path}`)).json()) as Record<string, unknown>;
+  }, 60000);
+
+  afterAll(() => {
+    anvil?.kill();
+  });
+
+  it('verifies every created contract fully: immutables, a library and what the factory created included', async () => {
+    const contracts = (await api('/contracts')) as unknown as { address: string; name: string; match: string }[];
+
+    expect(contracts.map(({ address, name, match }) => [address, name, match]).sort()).toEqual(
+      [
+        [token, 'HearthTestToken', 'full'],
+        [caller, 'HearthTestCaller', 'full'],
+        [factory, 'HearthTestFactory', 'full'],
+        [library, 'HearthTestLib', 'full'],
+        [created[0], 'HearthTestToken', 'full'],
+        [created[1], 'HearthTestToken', 'full']
+      ].sort()
+    );
+  });
+
+  it('names the factory as creator of the tokens it created', async () => {
+    expect(await api(`/addresses/${created[0]}`)).toMatchObject({
+      creation: { creator: factory, direct: false, transactionHash: hashes['create'] },
+      transactions: [{ hash: hashes['create'] }]
+    });
+    expect(await api(`/addresses/${created[1]}`)).toMatchObject({ creation: { creator: factory, transactionHash: hashes['createTwice'] } });
+    expect(await api(`/addresses/${token}`)).toMatchObject({ creation: { creator: accounts[0], direct: true } });
+  });
+
+  it('knows no creation that a failing call undid', async () => {
+    expect(await api(`/addresses/${created[2]}`)).toMatchObject({ creation: null, account: { isContract: false } });
+  });
+
+  it('decodes the call, the log and the token transfer of a transfer', async () => {
+    const [owner, other] = accounts;
+
+    expect(await api(`/transactions/${hashes['transfer']}`)).toMatchObject({
+      contract: { name: 'HearthTestToken', match: 'full' },
+      call: { name: 'transfer', args: [{ name: 'to', value: other }, { name: 'value', value: '300' }] },
+      logs: [{ decoded: { name: 'Transfer', args: [{ value: owner }, { value: other }, { value: '300' }] } }],
+      tokenTransfers: [{ standard: 'ERC-20', from: owner, to: other, value: '300' }]
+    });
+  });
+
+  it('shows the token with its live metadata and the holders after mints and transfers', async () => {
+    const [owner, other, third] = accounts;
+
+    expect(await api(`/tokens/${token}`)).toMatchObject({
+      standard: 'ERC-20',
+      info: { name: 'Hearth Test Token', symbol: 'HTT', decimals: 18 },
+      holders: [
+        { holder: owner, balance: '700' },
+        { holder: other, balance: '300' },
+        { holder: third, balance: '7' }
+      ]
+    });
+  });
+
+  it('explains a custom error raised in an inner call', async () => {
+    expect(await api(`/transactions/${hashes['overspend']}/trace`)).toMatchObject({
+      trace: {
+        contract: 'HearthTestCaller',
+        call: { name: 'overspend' },
+        revert: { name: 'NotEnough', args: [{ name: 'available', value: '0' }, { name: 'wanted' }] },
+        calls: [{ contract: 'HearthTestToken', call: { name: 'transfer' }, revert: { name: 'NotEnough' } }]
+      }
+    });
+  });
+
+  it('explains a require message', async () => {
+    const transaction = (await api(`/transactions/${hashes['foreignMint']}`))['transaction'] as { status: string };
+
+    expect(transaction.status).toBe('reverted');
+    expect(await api(`/transactions/${hashes['foreignMint']}/trace`)).toMatchObject({
+      trace: { revert: { name: 'Error', args: [{ value: 'only the minter' }] } }
+    });
+  });
+
+  it('names the called functions in transaction lists', async () => {
+    const list = (await api('/transactions')) as unknown as { hash: string; methodName: string | null }[];
+
+    expect(list.find((tx) => tx.hash === hashes['mint'])?.methodName).toBe('mint');
+  });
+});
