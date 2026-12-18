@@ -120,3 +120,9 @@ verified and as well-known token events otherwise. They come from the stored log
 (`PRICE_FEED` becomes "Price feed", a trailing `_ADDRESS` is dropped) or JSON `{ "0x…": "Name" }`. Every
 address shown on a page then appears by its name, with the address in the tooltip. The files are read again when they
 change, so a new deployment's names appear without a restart.
+
+### Gas per function
+
+A contract's page sums the gas of the transactions sent straight to it, per called function: calls, reverted calls,
+average and most gas. Calls made by other contracts are not counted (they are not transactions of their own). It comes
+from the stored transactions; the node is not asked.

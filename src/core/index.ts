@@ -10,6 +10,7 @@ import type {
   EvmArtifact,
   EvmCallFrame,
   EvmContractCreation,
+  EvmFunctionGas,
   EvmLog,
   EvmTokenBalance,
   EvmTokenHolder,
@@ -188,6 +189,8 @@ export interface Storage {
     limit: number,
     before?: TransactionPosition
   ): Promise<EvmTransaction[]>;
+  /** Gas per called function of transactions sent straight to the address, most called first. Calls from contracts are not counted. */
+  functionGas(chainId: string, address: string): Promise<EvmFunctionGas[]>;
   /** Addresses of the contracts created on the chain, oldest first; with `blocks`, only those created in that range. */
   createdContracts(chainId: string, blocks?: BlockRange): Promise<string[]>;
   /** How the contract at the address was created, or null when no stored block created it. */

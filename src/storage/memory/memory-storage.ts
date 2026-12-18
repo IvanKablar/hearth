@@ -5,6 +5,7 @@ import type {
   ChainCursor,
   EvmArtifact,
   EvmContractCreation,
+  EvmFunctionGas,
   EvmLog,
   EvmTokenBalance,
   EvmTokenHolder,
@@ -121,6 +122,23 @@ export class MemoryStorage implements Storage {
       )
       .sort(newestFirst)
       .slice(0, limit);
+  }
+
+  async functionGas(chainId: string, address: string): Promise<EvmFunctionGas[]> {
+    const bySelector = new Map<string, EvmFunctionGas>();
+    for (const tx of this.transactionsOf(chainId)) {
+      if (tx.to !== address) continue;
+      const selector = tx.input.length >= 10 ? tx.input.slice(0, 10) : '0x';
+      const known = bySelector.get(selector) ?? { selector, calls: 0, reverted: 0, totalGas: 0n, maxGas: 0n };
+      bySelector.set(selector, {
+        selector,
+        calls: known.calls + 1,
+        reverted: known.reverted + (tx.status === 'success' ? 0 : 1),
+        totalGas: known.totalGas + tx.gasUsed,
+        maxGas: tx.gasUsed > known.maxGas ? tx.gasUsed : known.maxGas
+      });
+    }
+    return [...bySelector.values()].sort((a, b) => b.calls - a.calls || a.selector.localeCompare(b.selector));
   }
 
   private creationsOf(chainId: string): EvmContractCreation[] {

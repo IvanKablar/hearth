@@ -311,6 +311,17 @@ describe('API for tokens and contracts', () => {
     });
   });
 
+  it('sums the gas per called function and names it with the ABI', async () => {
+    const env = await withTokenBlocks(3);
+    expect((await env.get(`/api/chains/anvil-local/addresses/${TOKEN}/gas`)).body).toEqual([
+      { selector: '0xa9059cbb', calls: 3, reverted: 0, totalGas: '150000', maxGas: '50000', averageGas: '50000', function: null }
+    ]);
+    await verify(env, TOKEN, TOKEN_ARTIFACT);
+
+    expect((await env.get(`/api/chains/anvil-local/addresses/${TOKEN}/gas`)).body).toMatchObject([{ function: 'transfer(address,uint256)' }]);
+    expect((await env.get(`/api/chains/anvil-local/addresses/${ALICE}/gas`)).body).toEqual([]);
+  });
+
   it('shows what an address holds of each token', async () => {
     const env = await withTokenBlocks(3);
 

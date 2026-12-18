@@ -7,6 +7,7 @@ import type {
   CodeRange,
   EvmArtifact,
   EvmContractCreation,
+  EvmFunctionGas,
   EvmLog,
   EvmTokenBalance,
   EvmTokenHolder,
@@ -500,6 +501,22 @@ export class PostgresStorage implements Storage {
         ${after}
       ORDER BY block_number DESC, tx_index DESC LIMIT ${limit}`;
     return rows.map(toTransaction);
+  }
+
+  async functionGas(chainId: string, address: string): Promise<EvmFunctionGas[]> {
+    const rows = await this.sql<{ selector: string; calls: number; reverted: number; total: string; max: string }[]>`
+      SELECT CASE WHEN length(input) >= 10 THEN left(input, 10) ELSE '0x' END AS selector,
+             count(*)::int AS calls, (count(*) FILTER (WHERE status <> 'success'))::int AS reverted,
+             sum(gas_used) AS total, max(gas_used) AS max
+      FROM transactions WHERE chain_id = ${chainId} AND to_address = ${address}
+      GROUP BY 1 ORDER BY calls DESC, selector`;
+    return rows.map((row) => ({
+      selector: row.selector,
+      calls: row.calls,
+      reverted: row.reverted,
+      totalGas: BigInt(row.total),
+      maxGas: BigInt(row.max)
+    }));
   }
 
   async createdContracts(chainId: string, blocks?: BlockRange): Promise<string[]> {

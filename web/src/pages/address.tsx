@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState, type ChangeEvent } from 'react';
-import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type LogPage, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
+import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type FunctionGas, type LogPage, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
 import { ReadFunctions } from '../contract-functions.tsx';
 import { AddressLink, Arguments, BlockLink, ether, LabelsContext, tokenAmount, TokenLink, TxLink, Verified } from '../format.tsx';
 import { Link } from '../router.tsx';
@@ -51,6 +51,7 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
   const [functions, setFunctions] = useState<ContractFunctions | null>(null);
   const [holdings, setHoldings] = useState<TokenBalances | null>(null);
   const [events, setEvents] = useState<LogPage | null>(null);
+  const [gas, setGas] = useState<FunctionGas[] | null>(null);
   const name = useContext(LabelsContext)[address.toLowerCase()];
   const base = `/api/chains/${chain.id}/addresses/${address}`;
   const verified = details?.contract?.address ?? null;
@@ -80,11 +81,14 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
       .catch(() => setHoldings(null));
   }, [base]);
 
-  // Events are decoded with the contract's ABI, so they load again once it is verified.
+  // Events and functions are named with the contract's ABI, so they load again once it is verified.
   useEffect(() => {
     getJson<LogPage>(`${base}/logs?limit=${PAGE}`)
       .then(setEvents)
       .catch(() => setEvents(null));
+    getJson<FunctionGas[]>(`${base}/gas`)
+      .then(setGas)
+      .catch(() => setGas(null));
   }, [base, verified]);
 
   const olderEvents = () => {
@@ -204,6 +208,38 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
           </button>
         )}
       </section>
+
+      {account?.isContract && gas && gas.length > 0 && (
+        <section>
+          <h3>
+            Gas per function <span className="muted">(transactions sent straight to this contract)</span>
+          </h3>
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Function</th>
+                  <th className="right">Calls</th>
+                  <th className="right">Reverted</th>
+                  <th className="right">Average gas</th>
+                  <th className="right">Most gas</th>
+                </tr>
+              </thead>
+              <tbody>
+                {gas.map((row) => (
+                  <tr key={row.selector}>
+                    <td className="mono">{row.function ?? (row.selector === '0x' ? 'plain transfer' : row.selector)}</td>
+                    <td className="right num">{row.calls}</td>
+                    <td className={`right num${row.reverted > 0 ? ' error' : ' muted'}`}>{row.reverted}</td>
+                    <td className="right num">{BigInt(row.averageGas).toLocaleString()}</td>
+                    <td className="right num">{BigInt(row.maxGas).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {events && events.logs.length > 0 && (
         <section>

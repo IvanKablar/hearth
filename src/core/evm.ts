@@ -103,6 +103,17 @@ export interface EvmTokenBalance {
   readonly balance: bigint;
 }
 
+/** Gas of the transactions that called one function of a contract directly, computed from the stored transactions. */
+export interface EvmFunctionGas {
+  /** The first four bytes of the call data, e.g. `0xa9059cbb`; `0x` for calls without data. */
+  readonly selector: string;
+  readonly calls: number;
+  /** Calls that reverted, counted in `calls` too. */
+  readonly reverted: number;
+  readonly totalGas: bigint;
+  readonly maxGas: bigint;
+}
+
 /** Name, symbol and decimals as the token contract reports them now; null when it has none. */
 export interface EvmTokenInfo {
   readonly address: string;

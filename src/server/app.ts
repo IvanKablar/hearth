@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono';
+import { toFunctionSelector, type Abi, type AbiFunction } from 'viem';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import type {
@@ -12,7 +13,7 @@ import type {
   TransferPosition
 } from '../core/index.ts';
 import { ArgumentError, contractFunctions, decodeResult, encodeCall, findFunction } from '../families/evm/contract-io.ts';
-import { decodeCall, decodeLog, decodeRevert } from '../families/evm/decode.ts';
+import { decodeCall, decodeLog, decodeRevert, signatureOf } from '../families/evm/decode.ts';
 import { parseArtifact } from '../families/evm/verification.ts';
 import { EvmVerifier } from '../families/evm/verifier.ts';
 import type { LiveHub } from './live.ts';
@@ -361,6 +362,31 @@ export function createApp({ chains, storage, live, labels }: AppDeps): Hono {
       }
     }
   );
+
+  // Gas per called function of a contract, from the transactions sent straight to it; named with its ABI when verified.
+  app.get('/api/chains/:id/addresses/:address/gas', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const id = chain.chain.id;
+    const address = c.req.param('address').toLowerCase();
+    if (!ADDRESS.test(address)) return notAnAddress(c, address);
+    const abi = (await storage.verifiedContract(id, address))?.artifact.abi ?? [];
+    const names = new Map<string, string>(
+      (abi as Abi)
+        .filter((item): item is AbiFunction => item.type === 'function')
+        .map((fn) => [toFunctionSelector(fn), signatureOf(fn.name, fn.inputs)])
+    );
+    const stats = await storage.functionGas(id, address);
+    return c.json(
+      plain(
+        stats.map((stat) => ({
+          ...stat,
+          function: stat.selector === '0x' ? null : (names.get(stat.selector) ?? null),
+          averageGas: stat.totalGas / BigInt(stat.calls)
+        }))
+      )
+    );
+  });
 
   // All verified contracts of the chain.
   app.get('/api/chains/:id/contracts', async (c) => {

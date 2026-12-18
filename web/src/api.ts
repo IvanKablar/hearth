@@ -93,6 +93,18 @@ export interface Log {
   decoded?: Decoded | null;
 }
 
+/** Gas of the transactions that called one function of a contract directly. */
+export interface FunctionGas {
+  selector: string;
+  /** Signature from the ABI of a verified contract; null when unknown or for calls without data. */
+  function: string | null;
+  calls: number;
+  reverted: number;
+  totalGas: string;
+  averageGas: string;
+  maxGas: string;
+}
+
 /** A page of the events an address emitted. */
 export interface LogPage {
   logs: Log[];
