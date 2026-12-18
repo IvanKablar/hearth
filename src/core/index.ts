@@ -107,6 +107,42 @@ export interface CallResult {
   readonly error: string | null;
 }
 
+/** A transaction a dev chain sends on behalf of an address, without its key. */
+export interface DevTransaction {
+  readonly from: string;
+  readonly to: string;
+  /** Call data as hex. */
+  readonly data: string;
+  /** In wei. */
+  readonly value?: bigint;
+}
+
+/**
+ * Controls of a local dev chain such as Anvil; only on chains with `capabilities.devControls`.
+ * They change the chain, so the server offers them only behind a token.
+ */
+export interface DevControls {
+  /** Number, hash and time (unix seconds) of the latest block. */
+  latest(): Promise<{ readonly number: bigint; readonly hash: string; readonly timestamp: number }>;
+  /** Mines empty blocks. */
+  mine(blocks: number): Promise<void>;
+  /**
+   * Sets the clock to the unix time and mines a block there. Earlier than the latest block is allowed:
+   * the chain keeps its state and its block times then run backwards.
+   */
+  setTime(timestamp: number): Promise<void>;
+  /** Saves the whole state of the chain; the id leads back to it. */
+  snapshot(): Promise<string>;
+  /** Goes back to a snapshot: state, blocks and time as they were; later snapshots are gone. False when unknown. */
+  revert(id: string): Promise<boolean>;
+  /** Sets the ether balance of an address, in wei. */
+  setBalance(address: string, wei: bigint): Promise<void>;
+  /** The accounts the node signs for. */
+  accounts(): Promise<string[]>;
+  /** Sends a transaction from one of the accounts or, impersonated, from any address; returns its hash. */
+  send(transaction: DevTransaction): Promise<string>;
+}
+
 /** Reads one chain. Each chain family brings its own implementation. */
 export interface ChainAdapter {
   readonly chain: ChainRef;
@@ -126,6 +162,8 @@ export interface ChainAdapter {
   trace(hash: string): Promise<EvmCallFrame | null>;
   /** Runs a call against the latest state without sending a transaction. A revert is a result, not an error. */
   call(request: CallRequest): Promise<CallResult>;
+  /** Present exactly when `capabilities.devControls` is set. */
+  readonly dev?: DevControls;
 }
 
 /** How far the indexer has read a chain: the last stored block. */

@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono';
+import type { DevControls } from '../core/index.ts';
 import { toFunctionSelector, type Abi, type AbiFunction } from 'viem';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
@@ -17,6 +18,7 @@ import { decodeCall, decodeLog, decodeRevert, signatureOf } from '../families/ev
 import { parseArtifact } from '../families/evm/verification.ts';
 import { EvmVerifier } from '../families/evm/verifier.ts';
 import type { LiveHub } from './live.ts';
+import { TimeTravel, tokenMatches } from './time-travel.ts';
 
 export interface AppDeps {
   readonly chains: readonly ChainAdapter[];
@@ -24,6 +26,8 @@ export interface AppDeps {
   readonly live: LiveHub;
   /** Names for addresses of a chain, e.g. from a deployment's output; none when left out. */
   readonly labels?: (chainId: string) => Promise<Readonly<Record<string, string>>>;
+  /** Token for the dev controls (header `x-hearth-dev-token`); without one they only read. */
+  readonly devToken?: string;
 }
 
 const ADDRESS = /^0x[0-9a-f]{40}$/;
@@ -92,13 +96,43 @@ function addressesIn(frame: EvmCallFrame): string[] {
 }
 
 /** The HTTP API. Page, API and live updates share one port. */
-export function createApp({ chains, storage, live, labels }: AppDeps): Hono {
+export function createApp({ chains, storage, live, labels, devToken }: AppDeps): Hono {
   const app = new Hono();
   const verifiers = new Map(chains.map((chain) => [chain.chain.id, new EvmVerifier(chain, storage)]));
   const chainOf = (c: Context) => chains.find((adapter) => adapter.chain.id === c.req.param('id'));
   const unknownChain = (c: Context) => c.json({ error: `Unknown chain ${c.req.param('id')}` }, 404);
   const notFound = (c: Context, what: string) => c.json({ error: `${what} not found` }, 404);
   const notAnAddress = (c: Context, value: string) => c.json({ error: `${value} is not an address` }, 400);
+
+  const travels = new Map(
+    chains.flatMap((adapter) => {
+      const { dev } = adapter;
+      if (!dev) return [];
+      return [[adapter.chain.id, new TimeTravel(dev, async (number) => (await adapter.block(number))?.hash ?? null)] as const];
+    })
+  );
+
+  /**
+   * A dev control: only on chains that have them; changing ones only with the configured token in the
+   * `x-hearth-dev-token` header (a custom header, so other web pages cannot send it without asking).
+   * A failing node call is reported with its message.
+   */
+  const devRoute =
+    (changes: boolean, handler: (c: Context, dev: DevControls, travel: TimeTravel) => Promise<Response>) => async (c: Context) => {
+      const chain = chainOf(c);
+      if (!chain) return unknownChain(c);
+      const travel = travels.get(chain.chain.id);
+      if (!chain.dev || !travel) return c.json({ error: `${chain.chain.name} has no dev controls` }, 501);
+      if (changes && !tokenMatches(devToken, c.req.header('x-hearth-dev-token'))) {
+        return c.json({ error: devToken ? 'Wrong or missing dev token' : 'Dev controls are off: start Hearth with HEARTH_DEV_TOKEN set' }, 403);
+      }
+      try {
+        return await handler(c, chain.dev, travel);
+      } catch (error) {
+        return c.json({ error: error instanceof Error ? error.message.split('\n')[0]! : String(error) }, 502);
+      }
+    };
+  const wholeNumber = (value: unknown) => (typeof value === 'number' || typeof value === 'string') && /^-?\d+$/.test(String(value)) ? Number(value) : null;
 
   /** The verified contracts among the addresses, by address. Uses stored verifications only, so lists stay fast. */
   const abisOf = async (chainId: string, addresses: readonly (string | null)[]) => {
@@ -433,6 +467,59 @@ export function createApp({ chains, storage, live, labels }: AppDeps): Hono {
     if (ADDRESS.test(term)) return c.json({ kind: 'address', id: term });
     return c.json({ error: `Nothing found for "${term}"` }, 404);
   });
+
+  // The dev chain now: its latest block and time, the waypoints to go back to, and whether changing is enabled.
+  app.get(
+    '/api/chains/:id/dev',
+    devRoute(false, async (c, dev, travel) => c.json(plain({ enabled: Boolean(devToken), latest: await dev.latest(), waypoints: await travel.waypoints() })))
+  );
+
+  app.get('/api/chains/:id/dev/accounts', devRoute(false, async (c, dev) => c.json({ accounts: await dev.accounts() })));
+
+  // Time travel: `to` a unix time or `by` seconds from the latest block, forwards or backwards; saves a waypoint first.
+  app.post(
+    '/api/chains/:id/dev/time',
+    devRoute(true, async (c, dev, travel) => {
+      const { to, by } = ((await jsonBody(c)) ?? {}) as { to?: unknown; by?: unknown };
+      const target = to !== undefined ? wholeNumber(to) : by !== undefined && wholeNumber(by) !== null ? (await dev.latest()).timestamp + wholeNumber(by)! : null;
+      if (target === null || !Number.isSafeInteger(target) || target <= 0) {
+        return c.json({ error: 'Expected `to` (unix seconds) or `by` (seconds, may be negative) giving a time after 1970' }, 400);
+      }
+      const waypoint = await travel.jump(target);
+      return c.json(plain({ waypoint, latest: await dev.latest() }));
+    })
+  );
+
+  // Back to the chain as it was before a jump: state, blocks and time; later waypoints are gone.
+  app.post(
+    '/api/chains/:id/dev/back',
+    devRoute(true, async (c, dev, travel) => {
+      const { id } = ((await jsonBody(c)) ?? {}) as { id?: unknown };
+      if (typeof id !== 'string' || !(await travel.back(id))) return c.json({ error: 'No such waypoint' }, 404);
+      return c.json(plain({ latest: await dev.latest() }));
+    })
+  );
+
+  app.post(
+    '/api/chains/:id/dev/mine',
+    devRoute(true, async (c, dev) => {
+      const blocks = wholeNumber(((await jsonBody(c)) as { blocks?: unknown } | undefined)?.blocks ?? 1);
+      if (blocks === null || blocks < 1 || blocks > 1000) return c.json({ error: 'Expected 1 to 1000 blocks' }, 400);
+      await dev.mine(blocks);
+      return c.json(plain({ latest: await dev.latest() }));
+    })
+  );
+
+  app.post(
+    '/api/chains/:id/dev/balance',
+    devRoute(true, async (c, dev) => {
+      const { address, wei } = ((await jsonBody(c)) ?? {}) as { address?: unknown; wei?: unknown };
+      if (typeof address !== 'string' || !ADDRESS.test(address.toLowerCase())) return c.json({ error: 'Expected an address' }, 400);
+      if (typeof wei !== 'string' || !/^\d+$/.test(wei)) return c.json({ error: 'Expected wei as a decimal string' }, 400);
+      await dev.setBalance(address.toLowerCase(), BigInt(wei));
+      return c.json({ address: address.toLowerCase(), wei });
+    })
+  );
 
   // Server-sent events: `blocks` for new blocks, `reset` when the chain started again.
   app.get('/api/chains/:id/stream', (c) => {

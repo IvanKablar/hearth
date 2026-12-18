@@ -126,3 +126,20 @@ change, so a new deployment's names appear without a restart.
 A contract's page sums the gas of the transactions sent straight to it, per called function: calls, reverted calls,
 average and most gas. Calls made by other contracts are not counted (they are not transactions of their own). It comes
 from the stored transactions; the node is not asked.
+
+### Control panel (dev chains)
+
+On a chain with dev controls (Anvil) the control panel moves the clock and changes the chain:
+
+- **Forward**: by an hour, a day, 30 days, a year, or to a chosen time.
+- **Back**: by an hour, a day, 30 days, to now, or to a chosen time. Only the clock goes back; every transaction stays
+  and block times then run backwards (`evm_setTime`; `evm_setNextBlockTimestamp` refuses earlier times).
+- **State before a jump**: before every jump Hearth saves the whole chain (`evm_snapshot`). Going back
+  (`evm_revert`) restores state, blocks and time and drops everything after, later waypoints included. Hearth then
+  reads the chain again; backends that remember events should be restarted. Waypoints of a chain that restarted are
+  dropped.
+- Mine blocks and set an address's ether balance.
+
+Changing needs `HEARTH_DEV_TOKEN`: the page sends it in the `x-hearth-dev-token` header (a custom header, so other
+web pages cannot send requests to the panel without the browser asking first). Without the variable the panel only
+reads. Hearth listens on 127.0.0.1 only.

@@ -3,6 +3,7 @@ import { getJson, type Chain } from './api.ts';
 import { AddressPage } from './pages/address.tsx';
 import { BlockPage } from './pages/block.tsx';
 import { ContractsPage } from './pages/contracts.tsx';
+import { DevPage } from './pages/dev.tsx';
 import { HomePage } from './pages/home.tsx';
 import { TokenPage } from './pages/token.tsx';
 import { TransactionPage } from './pages/transaction.tsx';
@@ -50,6 +51,7 @@ function Page({ chain, path }: { chain: Chain; path: string }) {
   if (section === 'address' && id) return <AddressPage chain={chain} address={id} />;
   if (section === 'token' && id) return <TokenPage chain={chain} address={id} />;
   if (section === 'contracts') return <ContractsPage chain={chain} />;
+  if (section === 'dev') return <DevPage chain={chain} />;
   if (!section) return <HomePage chain={chain} />;
   return <p className="error">This page does not exist.</p>;
 }
@@ -85,6 +87,7 @@ export function App() {
           {chain && <span className="chain">{chain.name}</span>}
           <nav className="nav">
             <Link to="/contracts">Contracts</Link>
+            {chain?.capabilities.devControls && <Link to="/dev">Control panel</Link>}
           </nav>
           {chain && <Search chain={chain} />}
         </div>

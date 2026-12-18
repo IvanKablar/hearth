@@ -480,3 +480,46 @@ button:disabled {
 .label {
   font-weight: 500;
 }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.5rem 0;
+}
+
+.actions input,
+.token input {
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.actions input.wide {
+  flex: 1 1 24rem;
+  min-width: 0;
+}
+
+.token {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  margin: 1rem 0;
+  max-width: 40rem;
+}
+
+.token .field {
+  flex: 1;
+}
+
+.token button.quiet {
+  margin-top: 0;
+}
+
+.narrow {
+  max-width: 70ch;
+}

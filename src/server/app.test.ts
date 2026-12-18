@@ -1,6 +1,6 @@
 import { decodeFunctionData, encodeAbiParameters, encodeErrorResult, encodeEventTopics, encodeFunctionData, parseAbi } from 'viem';
 import { describe, expect, it } from 'vitest';
-import type { BlockData, CallRequest, CallResult, ChainAdapter, EvmAccount, EvmCallFrame, EvmLog } from '../core/index.ts';
+import type { BlockData, BlockHeader, CallRequest, CallResult, ChainAdapter, DevControls, EvmAccount, EvmCallFrame, EvmLog } from '../core/index.ts';
 import { ANVIL_CAPABILITIES } from '../families/evm/adapters/anvil/anvil-adapter.ts';
 import { tokenTransfersOf } from '../families/evm/token-transfers.ts';
 import { parseArtifact } from '../families/evm/verification.ts';
@@ -88,29 +88,33 @@ interface Options {
   trace?: EvmCallFrame | null;
   traces?: boolean;
   call?: (request: CallRequest) => Promise<CallResult>;
+  dev?: DevControls;
+  block?: (number: bigint) => Promise<BlockHeader | null>;
+  devToken?: string;
 }
 
-function setup({ account, trace = null, traces = true, call }: Options = {}) {
+function setup({ account, trace = null, traces = true, call, dev, block: blockOf, devToken }: Options = {}) {
   const adapter: ChainAdapter = {
     chain,
     capabilities: { ...ANVIL_CAPABILITIES, traces },
     headNumber: async () => 0n,
-    block: async () => null,
+    block: blockOf ?? (async () => null),
     blockData: async () => null,
     account: account ?? (async (address) => ({ address, balance: 7n, nonce: 3, isContract: address === TOKEN })),
     code: async (address) => (address === TOKEN ? TOKEN_CODE : '0x'),
     tokenInfo: async (address) => ({ address, name: 'Token', symbol: 'TOK', decimals: 2 }),
     trace: async () => trace,
-    call: call ?? (async () => ({ success: true, output: '0x', error: null }))
+    call: call ?? (async () => ({ success: true, output: '0x', error: null })),
+    ...(dev ? { dev } : {})
   };
   const storage = new MemoryStorage();
-  const app = createApp({ chains: [adapter], storage, live: new LiveHub() });
+  const app = createApp({ chains: [adapter], storage, live: new LiveHub(), devToken });
   const get = async (path: string) => {
     const response = await app.request(path);
     return { status: response.status, body: (await response.json()) as Record<string, unknown> & unknown[] };
   };
-  const post = async (path: string, body: string) => {
-    const response = await app.request(path, { method: 'POST', body, headers: { 'content-type': 'application/json' } });
+  const post = async (path: string, body: string, headers: Record<string, string> = {}) => {
+    const response = await app.request(path, { method: 'POST', body, headers: { 'content-type': 'application/json', ...headers } });
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   };
   return { adapter, storage, get, post };
@@ -489,5 +493,100 @@ describe('API for tokens and contracts', () => {
       expect((await read(env, { signature: 'name()' })).status).toBe(400);
       expect((await env.post(`/api/chains/anvil-local/addresses/${BOB}/read`, JSON.stringify({ signature: 'name()', args: [] }))).status).toBe(404);
     });
+  });
+});
+
+describe('API for the dev controls', () => {
+  /** A dev chain in memory: blocks with times, snapshots, balances, sent transactions. */
+  function devChain() {
+    let blocks = [{ hash: '0xg', timestamp: 1000 }];
+    let snapshots: (typeof blocks)[] = [];
+    const balances = new Map<string, bigint>();
+    const dev: DevControls = {
+      latest: async () => ({ number: BigInt(blocks.length - 1), hash: blocks.at(-1)!.hash, timestamp: blocks.at(-1)!.timestamp }),
+      mine: async (count) => {
+        for (let i = 0; i < count; i++) blocks = [...blocks, { hash: `0xm${blocks.length}`, timestamp: blocks.at(-1)!.timestamp + 1 }];
+      },
+      setTime: async (timestamp) => {
+        blocks = [...blocks, { hash: `0xt${blocks.length}-${timestamp}`, timestamp }];
+      },
+      snapshot: async () => {
+        snapshots = [...snapshots, blocks];
+        return `0x${snapshots.length - 1}`;
+      },
+      revert: async (id) => {
+        const index = Number(id);
+        if (!snapshots[index]) return false;
+        blocks = snapshots[index]!;
+        snapshots = snapshots.slice(0, index);
+        return true;
+      },
+      setBalance: async (address, wei) => {
+        balances.set(address, wei);
+      },
+      accounts: async () => [ALICE],
+      send: async () => '0xsent'
+    };
+    const block = async (number: bigint) => {
+      const found = blocks[Number(number)];
+      return found ? { chainId: chain.id, number, hash: found.hash, parentHash: '0x', timestamp: found.timestamp, transactionCount: 0 } : null;
+    };
+    return { dev, block, balances };
+  }
+  const TOKEN_HEADER = { 'x-hearth-dev-token': 'letmein' };
+
+  it('shows the latest block and time, and whether changing is enabled', async () => {
+    const { dev, block } = devChain();
+    expect((await setup().get('/api/chains/anvil-local/dev')).status).toBe(501);
+    expect((await setup({ dev, block }).get('/api/chains/anvil-local/dev')).body).toEqual({
+      enabled: false, latest: { number: '0', hash: '0xg', timestamp: 1000 }, waypoints: []
+    });
+    expect((await setup({ dev, block, devToken: 'letmein' }).get('/api/chains/anvil-local/dev')).body).toMatchObject({ enabled: true });
+  });
+
+  it('changes nothing without the right token', async () => {
+    const { dev, block } = devChain();
+    const off = setup({ dev, block });
+    const on = setup({ dev, block, devToken: 'letmein' });
+
+    expect(await off.post('/api/chains/anvil-local/dev/mine', '{}', TOKEN_HEADER)).toEqual({
+      status: 403, body: { error: 'Dev controls are off: start Hearth with HEARTH_DEV_TOKEN set' }
+    });
+    expect((await on.post('/api/chains/anvil-local/dev/mine', '{}')).status).toBe(403);
+    expect((await on.post('/api/chains/anvil-local/dev/mine', '{}', { 'x-hearth-dev-token': 'letmeim' })).status).toBe(403);
+    expect((await on.get('/api/chains/anvil-local/dev')).body).toMatchObject({ latest: { number: '0' } });
+  });
+
+  it('jumps forwards and backwards in time and goes back to the state before a jump', async () => {
+    const { dev, block } = devChain();
+    const { get, post } = setup({ dev, block, devToken: 'letmein' });
+    const time = (body: unknown) => post('/api/chains/anvil-local/dev/time', JSON.stringify(body), TOKEN_HEADER);
+
+    expect((await time({ by: 30 * 86400 })).body).toMatchObject({
+      waypoint: { id: '0x0', block: '0', timestamp: 1000, target: 1000 + 30 * 86400 },
+      latest: { number: '1', timestamp: 1000 + 30 * 86400 }
+    });
+    expect((await time({ to: 500 })).body).toMatchObject({ latest: { number: '2', timestamp: 500 } });
+    expect((await get('/api/chains/anvil-local/dev')).body).toMatchObject({ waypoints: [{ id: '0x0' }, { id: '0x1', timestamp: 1000 + 30 * 86400 }] });
+
+    expect((await post('/api/chains/anvil-local/dev/back', JSON.stringify({ id: '0x0' }), TOKEN_HEADER)).body).toEqual({
+      latest: { number: '0', hash: '0xg', timestamp: 1000 }
+    });
+    expect((await get('/api/chains/anvil-local/dev')).body).toMatchObject({ waypoints: [] });
+    expect((await post('/api/chains/anvil-local/dev/back', JSON.stringify({ id: '0x1' }), TOKEN_HEADER)).status).toBe(404);
+    expect((await time({ by: 'soon' })).status).toBe(400);
+    expect((await time({ by: -5000 })).status).toBe(400);
+  });
+
+  it('mines blocks, sets balances and lists the accounts', async () => {
+    const { dev, block, balances } = devChain();
+    const { get, post } = setup({ dev, block, devToken: 'letmein' });
+
+    expect((await post('/api/chains/anvil-local/dev/mine', JSON.stringify({ blocks: 3 }), TOKEN_HEADER)).body).toMatchObject({ latest: { number: '3' } });
+    expect((await post('/api/chains/anvil-local/dev/mine', JSON.stringify({ blocks: 0 }), TOKEN_HEADER)).status).toBe(400);
+    expect((await post('/api/chains/anvil-local/dev/balance', JSON.stringify({ address: BOB, wei: '1000' }), TOKEN_HEADER)).status).toBe(200);
+    expect(balances.get(BOB)).toBe(1000n);
+    expect((await post('/api/chains/anvil-local/dev/balance', JSON.stringify({ address: BOB, wei: '1.5' }), TOKEN_HEADER)).status).toBe(400);
+    expect((await get('/api/chains/anvil-local/dev/accounts')).body).toEqual({ accounts: [ALICE] });
   });
 });

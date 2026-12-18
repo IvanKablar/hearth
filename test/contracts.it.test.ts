@@ -1,6 +1,5 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { encodeDeployData, encodeFunctionData, getContractAddress, type Abi, type Hex } from 'viem';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -10,6 +9,7 @@ import { Indexer } from '../src/indexer/indexer.ts';
 import { createApp } from '../src/server/app.ts';
 import { LiveHub } from '../src/server/live.ts';
 import { MemoryStorage } from '../src/storage/memory/memory-storage.ts';
+import { startAnvil, stopAnvil } from './anvil.ts';
 
 // Builds the test contracts with forge (offline, cached compiler) and runs them on an `anvil` of its own.
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'contracts');
@@ -21,16 +21,6 @@ function hasForge(): boolean {
   } catch {
     return false;
   }
-}
-
-function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => resolve(port));
-    });
-  });
 }
 
 describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
@@ -46,6 +36,7 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
   /** Tokens the factory created: kept by `create`, kept by `createTwice`, undone in `createTwice`. */
   let created: [string, string, string] = ['', '', ''];
   let accounts: string[] = [];
+  let adapter: AnvilAdapter;
 
   const rpc = async (method: string, params: unknown[] = []): Promise<unknown> => {
     const response = await fetch(`http://127.0.0.1:${port}`, {
@@ -63,9 +54,7 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
 
   beforeAll(async () => {
     execFileSync('forge', ['build', '--offline', '--root', FIXTURES], { stdio: 'ignore' });
-    port = await freePort();
-    anvil = spawn('anvil', ['--host', '127.0.0.1', '--port', String(port), '--silent'], { stdio: 'ignore' });
-    for (let i = 0; i < 50 && (await rpc('eth_blockNumber').catch(() => null)) === null; i++) await new Promise((r) => setTimeout(r, 100));
+    ({ process: anvil, port } = await startAnvil());
     accounts = (await rpc('eth_accounts')) as string[];
     const [owner, other, third] = accounts as [string, string, string];
 
@@ -90,7 +79,7 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     const byFactory = (nonce: bigint) => getContractAddress({ from: factory as Hex, nonce }).toLowerCase();
     created = [byFactory(1n), byFactory(2n), byFactory(3n)];
 
-    const adapter = new AnvilAdapter('test', `http://127.0.0.1:${port}`);
+    adapter = new AnvilAdapter('test', `http://127.0.0.1:${port}`);
     const storage = new MemoryStorage();
     await new Indexer(adapter, storage, () => {}).tick();
     await storage.saveArtifacts(await readArtifactFiles(join(FIXTURES, 'out')));
@@ -103,8 +92,8 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     };
   }, 60000);
 
-  afterAll(() => {
-    anvil?.kill();
+  afterAll(async () => {
+    if (anvil) await stopAnvil(anvil);
   });
 
   it('verifies every created contract fully: immutables, a library and what the factory created included', async () => {
@@ -210,5 +199,37 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     const list = (await api('/transactions')) as unknown as { hash: string; methodName: string | null }[];
 
     expect(list.find((tx) => tx.hash === hashes['mint'])?.methodName).toBe('mint');
+  });
+
+  // Last in the file: going back to a waypoint undoes whatever happened after it.
+  it('travels forwards and backwards in time and goes back to the state before a jump', async () => {
+    const app = createApp({ chains: [adapter], storage: new MemoryStorage(), live: new LiveHub(), devToken: 'test-token' });
+    interface DevAnswer {
+      latest: { number: string; hash: string; timestamp: number };
+      waypoints: { id: string; block: string }[];
+    }
+    const dev = async (path: string, body?: unknown) => {
+      const init = body === undefined ? {} : {
+        method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', 'x-hearth-dev-token': 'test-token' }
+      };
+      return (await (await app.request(`/api/chains/test/dev${path}`, init)).json()) as DevAnswer;
+    };
+    const somebody = `0x${'5'.repeat(40)}`;
+    const start = (await dev('')).latest;
+
+    const forward = await dev('/time', { by: 30 * 86400 });
+    expect(forward.latest.timestamp - start.timestamp).toBeGreaterThanOrEqual(30 * 86400);
+    const back = await dev('/time', { to: start.timestamp - 86400 });
+    // The clock runs on between setting it and mining, so allow a few seconds.
+    expect(back.latest.timestamp - (start.timestamp - 86400)).toBeLessThan(5);
+    await dev('/balance', { address: somebody, wei: '1000000000000000000' });
+    expect(await rpc('eth_getBalance', [somebody, 'latest'])).toBe('0xde0b6b3a7640000');
+    expect(Number((await dev('/mine', { blocks: 2 })).latest.number)).toBe(Number(start.number) + 4);
+
+    const { waypoints } = await dev('');
+    expect(waypoints.map((p) => p.block)).toEqual([start.number, String(Number(start.number) + 1)]);
+    expect((await dev('/back', { id: waypoints[0]!.id })).latest).toEqual(start);
+    expect(await rpc('eth_getBalance', [somebody, 'latest'])).toBe('0x0');
+    expect((await dev('')).waypoints).toEqual([]);
   });
 });

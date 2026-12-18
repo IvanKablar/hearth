@@ -5,6 +5,27 @@ import { useEffect, useState } from 'react';
 export interface Chain {
   id: string;
   name: string;
+  capabilities: { devControls: boolean; traces: boolean; blockTraces: boolean; finality: string[]; reorgs: boolean; resets: boolean };
+}
+
+/** The dev chain now, and the waypoints to go back to (the chain right before each time jump). */
+export interface DevState {
+  enabled: boolean;
+  latest: { number: string; hash: string; timestamp: number };
+  waypoints: { id: string; block: string; hash: string; timestamp: number; target: number }[];
+}
+
+const DEV_TOKEN_KEY = 'hearth-dev-token';
+
+/** The dev token as typed into the control panel; kept in this browser only. */
+export const devToken = {
+  get: () => window.localStorage.getItem(DEV_TOKEN_KEY) ?? '',
+  set: (token: string) => window.localStorage.setItem(DEV_TOKEN_KEY, token)
+};
+
+/** A change on the dev chain, with the token in the header the server checks. */
+export function postDev<T>(path: string, body: unknown): Promise<T> {
+  return postJson<T>(path, JSON.stringify(body), { 'x-hearth-dev-token': devToken.get() });
 }
 
 export interface Block {
