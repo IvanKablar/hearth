@@ -21,6 +21,8 @@ export interface AppDeps {
   readonly chains: readonly ChainAdapter[];
   readonly storage: Storage;
   readonly live: LiveHub;
+  /** Names for addresses of a chain, e.g. from a deployment's output; none when left out. */
+  readonly labels?: (chainId: string) => Promise<Readonly<Record<string, string>>>;
 }
 
 const ADDRESS = /^0x[0-9a-f]{40}$/;
@@ -89,7 +91,7 @@ function addressesIn(frame: EvmCallFrame): string[] {
 }
 
 /** The HTTP API. Page, API and live updates share one port. */
-export function createApp({ chains, storage, live }: AppDeps): Hono {
+export function createApp({ chains, storage, live, labels }: AppDeps): Hono {
   const app = new Hono();
   const verifiers = new Map(chains.map((chain) => [chain.chain.id, new EvmVerifier(chain, storage)]));
   const chainOf = (c: Context) => chains.find((adapter) => adapter.chain.id === c.req.param('id'));
@@ -122,6 +124,13 @@ export function createApp({ chains, storage, live }: AppDeps): Hono {
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
 
   app.get('/api/chains', (c) => c.json(chains.map(({ chain, capabilities }) => ({ ...chain, capabilities }))));
+
+  // Names for addresses of the chain: address → name.
+  app.get('/api/chains/:id/labels', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    return c.json(labels ? await labels(chain.chain.id) : {});
+  });
 
   app.get('/api/chains/:id/blocks', async (c) => {
     const chain = chainOf(c);

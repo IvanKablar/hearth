@@ -6,6 +6,7 @@ import { ArtifactDirectories, EvmVerifier } from '../families/evm/verifier.ts';
 import { Indexer } from '../indexer/indexer.ts';
 import { PostgresStorage } from '../storage/postgres/postgres-storage.ts';
 import { createApp } from './app.ts';
+import { LabelFiles } from './labels.ts';
 import { LiveHub } from './live.ts';
 
 // Wiring of the modules. Configuration comes from the environment.
@@ -14,6 +15,8 @@ const anvilRpc = process.env['HEARTH_ANVIL_RPC'] ?? 'http://127.0.0.1:8545';
 const databaseUrl = process.env['HEARTH_DATABASE_URL'] ?? 'postgres://hearth:hearth@127.0.0.1:55432/hearth';
 // Comma-separated artifact directories of Foundry (`out`) or Hardhat (`artifacts`) projects.
 const artifactDirectories = (process.env['HEARTH_ARTIFACTS'] ?? '').split(',').map((d) => d.trim()).filter(Boolean);
+// Comma-separated files naming addresses: `KEY=0x…` lines (e.g. a deployment's env output) or JSON `{ "0x…": "Name" }`.
+const labelPaths = (process.env['HEARTH_LABELS'] ?? '').split(',').map((p) => p.trim()).filter(Boolean);
 
 const storage = new PostgresStorage(databaseUrl);
 await storage.migrate();
@@ -50,7 +53,11 @@ const indexer = new Indexer(anvil, storage, (event) => {
   });
 });
 
-const app = createApp({ chains: [anvil], storage, live });
+const labelFiles = new LabelFiles(labelPaths);
+const names = Object.keys(await labelFiles.current()).length;
+if (labelPaths.length > 0) console.log(`Labels: ${names} names from ${labelPaths.join(', ')}`);
+
+const app = createApp({ chains: [anvil], storage, live, labels: () => labelFiles.current() });
 // The built web app (npm run build:web) on the same port as the API. Paths such as
 // /tx/0x… belong to the web app, so every other page request gets its index.html.
 if (existsSync('web/dist')) {

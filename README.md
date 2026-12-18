@@ -113,3 +113,10 @@ functions without arguments at once. Cost: one `eth_call` per function read.
 
 The page of an address lists the events it emitted, newest first and page by page, decoded with its ABI when it is
 verified and as well-known token events otherwise. They come from the stored logs; the node is not asked.
+
+### Names for addresses
+
+`HEARTH_LABELS` names files that give addresses a name: `KEY=0x…` lines as in a deployment's env output
+(`PRICE_FEED` becomes "Price feed", a trailing `_ADDRESS` is dropped) or JSON `{ "0x…": "Name" }`. Every
+address shown on a page then appears by its name, with the address in the tooltip. The files are read again when they
+change, so a new deployment's names appear without a restart.

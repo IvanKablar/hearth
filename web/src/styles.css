@@ -476,3 +476,7 @@ button:disabled {
     gap: 0.25rem;
   }
 }
+
+.label {
+  font-weight: 500;
+}

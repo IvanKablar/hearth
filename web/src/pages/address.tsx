@@ -1,7 +1,7 @@
-import { useEffect, useState, type ChangeEvent } from 'react';
+import { useContext, useEffect, useState, type ChangeEvent } from 'react';
 import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type LogPage, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
 import { ReadFunctions } from '../contract-functions.tsx';
-import { AddressLink, Arguments, BlockLink, ether, tokenAmount, TokenLink, TxLink, Verified } from '../format.tsx';
+import { AddressLink, Arguments, BlockLink, ether, LabelsContext, tokenAmount, TokenLink, TxLink, Verified } from '../format.tsx';
 import { Link } from '../router.tsx';
 import { TransactionTable } from '../transaction-table.tsx';
 import { TransferTable } from '../transfer-table.tsx';
@@ -51,6 +51,7 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
   const [functions, setFunctions] = useState<ContractFunctions | null>(null);
   const [holdings, setHoldings] = useState<TokenBalances | null>(null);
   const [events, setEvents] = useState<LogPage | null>(null);
+  const name = useContext(LabelsContext)[address.toLowerCase()];
   const base = `/api/chains/${chain.id}/addresses/${address}`;
   const verified = details?.contract?.address ?? null;
 
@@ -129,6 +130,12 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
       <dl className="facts">
         <dt>Address</dt>
         <dd className="mono">{details.address}</dd>
+        {name && (
+          <>
+            <dt>Name</dt>
+            <dd>{name}</dd>
+          </>
+        )}
         {account ? (
           <>
             <dt>Balance</dt>

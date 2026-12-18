@@ -1,3 +1,4 @@
+import { createContext, useContext } from 'react';
 import { formatEther, formatGwei, formatUnits } from 'viem';
 import type { Decoded, TokenInfo, TokenTransfer, Transaction } from './api.ts';
 import { Link } from './router.tsx';
@@ -72,11 +73,17 @@ export function Verified({ match }: { match: 'full' | 'partial' }) {
   );
 }
 
+/** Names for addresses of the current chain (address → name), from the server's label files. */
+export const LabelsContext = createContext<Readonly<Record<string, string>>>({});
+
+/** An address by its name when one is known (the full address in the tooltip), otherwise shortened. */
 export function AddressLink({ address, current }: { address: string; current?: string }) {
-  if (address === current) return <span className="mono">{shortHash(address)}</span>;
+  const name = useContext(LabelsContext)[address];
+  const text = name ? <span className="label">{name}</span> : shortHash(address);
+  if (address === current) return <span className={name ? undefined : 'mono'} title={address}>{text}</span>;
   return (
-    <Link to={`/address/${address}`} className="mono">
-      {shortHash(address)}
+    <Link to={`/address/${address}`} className={name ? undefined : 'mono'} title={address}>
+      {text}
     </Link>
   );
 }

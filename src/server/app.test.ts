@@ -127,6 +127,13 @@ describe('API', () => {
     expect(await setup().get('/api/health')).toEqual({ status: 200, body: { status: 'ok' } });
   });
 
+  it('serves the names for addresses, or none when nothing names them', async () => {
+    const named = createApp({ chains: [setup().adapter], storage: new MemoryStorage(), live: new LiveHub(), labels: async () => ({ [ALICE]: 'Owner' }) });
+
+    expect(await (await named.request('/api/chains/anvil-local/labels')).json()).toEqual({ [ALICE]: 'Owner' });
+    expect((await setup().get('/api/chains/anvil-local/labels')).body).toEqual({});
+  });
+
   it('lists the chains with their capabilities', async () => {
     expect((await setup().get('/api/chains')).body).toEqual([{ ...chain, capabilities: ANVIL_CAPABILITIES }]);
   });

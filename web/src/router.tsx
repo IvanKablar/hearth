@@ -18,14 +18,14 @@ export function navigate(path: string): void {
 }
 
 /** A link inside the app: changes the page without reloading; Ctrl/Cmd-click still opens a new tab. */
-export function Link({ to, children, className }: { to: string; children: ReactNode; className?: string }) {
+export function Link({ to, children, className, title }: { to: string; children: ReactNode; className?: string; title?: string }) {
   const follow = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     navigate(to);
   };
   return (
-    <a href={to} className={className} onClick={follow}>
+    <a href={to} className={className} title={title} onClick={follow}>
       {children}
     </a>
   );

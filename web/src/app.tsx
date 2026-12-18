@@ -6,6 +6,7 @@ import { ContractsPage } from './pages/contracts.tsx';
 import { HomePage } from './pages/home.tsx';
 import { TokenPage } from './pages/token.tsx';
 import { TransactionPage } from './pages/transaction.tsx';
+import { LabelsContext } from './format.tsx';
 import { Link, navigate, usePath } from './router.tsx';
 
 const PAGE_OF = { block: '/block/', transaction: '/tx/', address: '/address/' } as const;
@@ -58,6 +59,7 @@ export function App() {
   const path = usePath();
   const [chain, setChain] = useState<Chain | null>(null);
   const [problem, setProblem] = useState('');
+  const [labels, setLabels] = useState<Readonly<Record<string, string>>>({});
 
   useEffect(() => {
     getJson<Chain[]>('/api/chains')
@@ -65,8 +67,16 @@ export function App() {
       .catch(() => setProblem('API unreachable'));
   }, []);
 
+  // Names change with a new deployment; asking again on every page is cheap.
+  useEffect(() => {
+    if (!chain) return;
+    getJson<Record<string, string>>(`/api/chains/${chain.id}/labels`)
+      .then(setLabels)
+      .catch(() => setLabels({}));
+  }, [chain, path]);
+
   return (
-    <>
+    <LabelsContext.Provider value={labels}>
       <header className="top">
         <div className="bar">
           <Link to="/" className="brand">
@@ -83,6 +93,6 @@ export function App() {
         {problem && <p className="error">{problem}</p>}
         {chain && <Page key={path} chain={chain} path={path} />}
       </main>
-    </>
+    </LabelsContext.Provider>
   );
 }
