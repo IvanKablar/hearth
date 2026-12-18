@@ -16,7 +16,7 @@ import { hasDiverged, Indexer } from './indexer.ts';
 /** A chain in memory: `mine` adds blocks, `restart` begins a new chain with other hashes. */
 class FakeChain implements ChainAdapter {
   readonly chain = { id: 'fake', family: 'evm' as const, name: 'Fake' };
-  readonly capabilities = { devControls: true, traces: false, blockTraces: false, archiveState: false, finality: [], reorgs: false, resets: true };
+  readonly capabilities = { devControls: true, traces: false, blockTraces: false, finality: [], reorgs: false, resets: true };
   private blocks: BlockData[] = [];
   private run = 0;
 

@@ -7,7 +7,7 @@ A block explorer for local Anvil chains first, built to grow to other EVM chains
 ```
 src/core/                     chain-independent model and interfaces (ChainAdapter, capabilities)
 src/families/evm/             EVM family: reading over JSON-RPC (viem)
-src/families/evm/adapters/    concrete chains, e.g. anvil/ (dev controls, resets, no archive state)
+src/families/evm/adapters/    concrete chains, e.g. anvil/ (dev controls, resets)
 src/indexer/                  reads a chain block by block, detects restarts (resets)
 src/storage/                  postgres/ (and memory/ for tests)
 src/server/                   HTTP API; page, API and live updates on one port

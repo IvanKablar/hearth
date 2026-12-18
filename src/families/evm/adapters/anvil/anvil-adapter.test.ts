@@ -8,6 +8,6 @@ describe('AnvilAdapter', () => {
     expect(adapter.chain).toEqual({ id: 'local', family: 'evm', name: 'Anvil local' });
     expect(adapter.capabilities.devControls).toBe(true);
     expect(adapter.capabilities.resets).toBe(true);
-    expect(adapter.capabilities.archiveState).toBe(false);
+    expect(adapter.capabilities.blockTraces).toBe(true);
   });
 });

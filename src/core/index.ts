@@ -37,8 +37,6 @@ export interface ChainCapabilities {
    * public chains only nodes with a trace API answer it, which costs, so it stays off there by default.
    */
   readonly blockTraces: boolean;
-  /** State of old blocks (archive node). */
-  readonly archiveState: boolean;
   /** Finality levels the chain reports, e.g. `finalized`; empty when it has none. */
   readonly finality: readonly string[];
   /** Blocks can be replaced by a reorg. */
