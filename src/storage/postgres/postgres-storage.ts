@@ -13,6 +13,7 @@ import type {
   EvmTokenTransfer,
   EvmTransaction,
   EvmVerifiedContract,
+  LogPosition,
   Storage,
   TokenStandard,
   TransactionPosition,
@@ -470,6 +471,14 @@ export class PostgresStorage implements Storage {
   async transactionLogs(chainId: string, hash: string): Promise<EvmLog[]> {
     const rows = await this.sql<LogRow[]>`
       SELECT * FROM logs WHERE chain_id = ${chainId} AND transaction_hash = ${hash} ORDER BY log_index`;
+    return rows.map(toLog);
+  }
+
+  async addressLogs(chainId: string, address: string, limit: number, before?: LogPosition): Promise<EvmLog[]> {
+    const after = before ? this.sql`AND (block_number, log_index) < (${before.blockNumber}, ${before.index})` : this.sql``;
+    const rows = await this.sql<LogRow[]>`
+      SELECT * FROM logs WHERE chain_id = ${chainId} AND address = ${address} ${after}
+      ORDER BY block_number DESC, log_index DESC LIMIT ${limit}`;
     return rows.map(toLog);
   }
 

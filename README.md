@@ -108,3 +108,8 @@ The page of a verified contract lists its reading functions (`view`, `pure`). Ea
 typed into a form; arrays and structs are typed as JSON. The call runs against the latest state (`eth_call`) and
 sends no transaction; the answer is decoded with the ABI, a revert with the contract's errors. One button reads all
 functions without arguments at once. Cost: one `eth_call` per function read.
+
+### Events
+
+The page of an address lists the events it emitted, newest first and page by page, decoded with its ABI when it is
+verified and as well-known token events otherwise. They come from the stored logs; the node is not asked.

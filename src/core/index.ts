@@ -145,6 +145,12 @@ export interface TransactionPosition {
   readonly index: number;
 }
 
+/** Where a log sits in the chain. A page of logs continues before such a position. */
+export interface LogPosition {
+  readonly blockNumber: bigint;
+  readonly index: number;
+}
+
 /** Where a token transfer sits in the chain. A page of transfers continues before such a position. */
 export interface TransferPosition {
   readonly blockNumber: bigint;
@@ -170,6 +176,8 @@ export interface Storage {
   transaction(chainId: string, hash: string): Promise<EvmTransaction | null>;
   /** The logs of a transaction in log order. */
   transactionLogs(chainId: string, hash: string): Promise<EvmLog[]>;
+  /** The logs the address emitted, newest first; with `before`, the page continues after the previous one. */
+  addressLogs(chainId: string, address: string, limit: number, before?: LogPosition): Promise<EvmLog[]>;
   /**
    * Transactions sent by, sent to or creating the address (directly or through a contract), newest first.
    * With `before`, the page continues after the last transaction of the previous page.

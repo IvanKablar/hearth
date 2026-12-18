@@ -68,6 +68,15 @@ describe.skipIf(!url)('PostgresStorage (integration)', () => {
     expect(next.map((tx) => tx.hash)).toEqual(['0xt1']);
   });
 
+  it('pages the logs of an address from a position, newest first', async () => {
+    const page = await storage.addressLogs(chainId, '0xb', 1);
+    const next = await storage.addressLogs(chainId, '0xb', 5, { blockNumber: page[0]!.blockNumber, index: page[0]!.index });
+
+    expect(page).toEqual(block(2n).logs);
+    expect(next).toEqual(block(1n).logs);
+    expect(await storage.addressLogs(chainId, '0xa', 5)).toEqual([]);
+  });
+
   it('stores contract creations, direct and by contracts, and finds them by block range', async () => {
     const creation = (address: string, number: bigint, direct: boolean) =>
       ({ chainId, address, blockNumber: number, transactionHash: `0xt${number}`, creator: direct ? '0xa' : '0xb', direct });

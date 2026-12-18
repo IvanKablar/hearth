@@ -84,12 +84,19 @@ export interface CallFrame {
 }
 
 export interface Log {
+  blockNumber: string;
   index: number;
   transactionHash: string;
   address: string;
   topics: string[];
   data: string;
   decoded?: Decoded | null;
+}
+
+/** A page of the events an address emitted. */
+export interface LogPage {
+  logs: Log[];
+  next: string | null;
 }
 
 export interface Account {

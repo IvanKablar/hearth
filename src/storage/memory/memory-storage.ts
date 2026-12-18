@@ -11,6 +11,7 @@ import type {
   EvmTokenTransfer,
   EvmTransaction,
   EvmVerifiedContract,
+  LogPosition,
   Storage,
   TokenStandard,
   TransactionPosition,
@@ -92,6 +93,15 @@ export class MemoryStorage implements Storage {
     return this.blocksOf(chainId)
       .flatMap((block) => block.logs)
       .filter((log) => log.transactionHash === hash);
+  }
+
+  async addressLogs(chainId: string, address: string, limit: number, before?: LogPosition): Promise<EvmLog[]> {
+    return this.blocksOf(chainId)
+      .flatMap((block) => block.logs)
+      .filter((log) => log.address === address)
+      .filter((log) => !before || log.blockNumber < before.blockNumber || (log.blockNumber === before.blockNumber && log.index < before.index))
+      .sort((a, b) => (a.blockNumber === b.blockNumber ? b.index - a.index : a.blockNumber < b.blockNumber ? 1 : -1))
+      .slice(0, limit);
   }
 
   async addressTransactions(

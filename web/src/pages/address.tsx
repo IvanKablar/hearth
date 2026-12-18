@@ -1,7 +1,7 @@
 import { useEffect, useState, type ChangeEvent } from 'react';
-import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
+import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type LogPage, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
 import { ReadFunctions } from '../contract-functions.tsx';
-import { AddressLink, ether, tokenAmount, TokenLink, TxLink, Verified } from '../format.tsx';
+import { AddressLink, Arguments, BlockLink, ether, tokenAmount, TokenLink, TxLink, Verified } from '../format.tsx';
 import { Link } from '../router.tsx';
 import { TransactionTable } from '../transaction-table.tsx';
 import { TransferTable } from '../transfer-table.tsx';
@@ -50,6 +50,7 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
   const [error, setError] = useState('');
   const [functions, setFunctions] = useState<ContractFunctions | null>(null);
   const [holdings, setHoldings] = useState<TokenBalances | null>(null);
+  const [events, setEvents] = useState<LogPage | null>(null);
   const base = `/api/chains/${chain.id}/addresses/${address}`;
   const verified = details?.contract?.address ?? null;
 
@@ -77,6 +78,20 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
       .then(setHoldings)
       .catch(() => setHoldings(null));
   }, [base]);
+
+  // Events are decoded with the contract's ABI, so they load again once it is verified.
+  useEffect(() => {
+    getJson<LogPage>(`${base}/logs?limit=${PAGE}`)
+      .then(setEvents)
+      .catch(() => setEvents(null));
+  }, [base, verified]);
+
+  const olderEvents = () => {
+    if (!events?.next) return;
+    getJson<LogPage>(`${base}/logs?limit=${PAGE}&before=${events.next}`)
+      .then((page) => setEvents({ logs: [...events.logs, ...page.logs], next: page.next }))
+      .catch((e: unknown) => setError(messageOf(e)));
+  };
 
   const olderTransactions = () => {
     if (!details?.next) return;
@@ -182,6 +197,50 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
           </button>
         )}
       </section>
+
+      {events && events.logs.length > 0 && (
+        <section>
+          <h3>Events</h3>
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Block</th>
+                  <th>Transaction</th>
+                  <th>Event</th>
+                </tr>
+              </thead>
+              <tbody>
+                {events.logs.map((log) => (
+                  <tr key={`${log.blockNumber}-${log.index}`}>
+                    <td>
+                      <BlockLink number={log.blockNumber} />
+                    </td>
+                    <td>
+                      <TxLink hash={log.transactionHash} />
+                    </td>
+                    <td className="wrap">
+                      {log.decoded ? (
+                        <details>
+                          <summary className="mono">{log.decoded.signature}</summary>
+                          <Arguments decoded={log.decoded} />
+                        </details>
+                      ) : (
+                        <span className="mono muted">{log.topics[0] ? `${log.topics[0].slice(0, 10)}…` : 'anonymous'}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {events.next && (
+            <button type="button" className="quiet" onClick={olderEvents}>
+              Load older events
+            </button>
+          )}
+        </section>
+      )}
 
       {holdings && holdings.balances.length > 0 && (
         <section>

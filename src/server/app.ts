@@ -6,6 +6,7 @@ import type {
   EvmCallFrame,
   EvmTransaction,
   EvmVerifiedContract,
+  LogPosition,
   Storage,
   TransactionPosition,
   TransferPosition
@@ -43,6 +44,12 @@ function limitOf(c: Context, fallback: number): number {
 
 /** `before=<block>-<index>`: where the previous page of transactions ended. */
 function transactionPosition(value: string | undefined): TransactionPosition | undefined {
+  const match = value?.match(/^(\d+)-(\d+)$/);
+  return match ? { blockNumber: BigInt(match[1]!), index: Number(match[2]) } : undefined;
+}
+
+/** `before=<block>-<log>`: where the previous page of logs ended. */
+function logPosition(value: string | undefined): LogPosition | undefined {
   const match = value?.match(/^(\d+)-(\d+)$/);
   return match ? { blockNumber: BigInt(match[1]!), index: Number(match[2]) } : undefined;
 }
@@ -228,6 +235,20 @@ export function createApp({ chains, storage, live }: AppDeps): Hono {
         next
       })
     );
+  });
+
+  // The events a contract emitted, newest first, decoded with its ABI where it is verified.
+  app.get('/api/chains/:id/addresses/:address/logs', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const address = c.req.param('address').toLowerCase();
+    if (!ADDRESS.test(address)) return notAnAddress(c, address);
+    const limit = limitOf(c, 25);
+    const logs = await storage.addressLogs(chain.chain.id, address, limit, logPosition(c.req.query('before')));
+    const last = logs.at(-1);
+    const next = logs.length === limit && last ? `${last.blockNumber}-${last.index}` : null;
+    const abi = (await storage.verifiedContract(chain.chain.id, address))?.artifact.abi ?? null;
+    return c.json(plain({ logs: logs.map((log) => ({ ...log, decoded: decodeLog(log.topics, log.data, abi) })), next }));
   });
 
   app.get('/api/chains/:id/addresses/:address/token-transfers', async (c) => {

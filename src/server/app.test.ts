@@ -185,6 +185,19 @@ describe('API', () => {
     expect(body['transactions']).toHaveLength(1);
   });
 
+  it('pages the logs an address emitted, newest first', async () => {
+    const { get } = await withBlocks(4);
+
+    const first = await get(`/api/chains/anvil-local/addresses/${BOB}/logs?limit=2`);
+    expect(first.body).toMatchObject({
+      logs: [{ blockNumber: '3', transactionHash: hashOf(3n, 'e'), decoded: null }, { blockNumber: '2' }],
+      next: '2-0'
+    });
+    const rest = await get(`/api/chains/anvil-local/addresses/${BOB}/logs?limit=2&before=2-0`);
+    expect(rest.body).toMatchObject({ logs: [{ blockNumber: '1' }], next: null });
+    expect((await get(`/api/chains/anvil-local/addresses/${ALICE}/logs`)).body).toEqual({ logs: [], next: null });
+  });
+
   it('rejects what is not an address', async () => {
     expect((await setup().get('/api/chains/anvil-local/addresses/0x1234')).status).toBe(400);
   });
@@ -276,6 +289,19 @@ describe('API for tokens and contracts', () => {
       standard: 'ERC-20', info: { symbol: 'TOK', decimals: 2 }, holders: [{ holder: BOB, balance: '6' }], holderCount: 1
     });
     expect((await env.get(`/api/chains/anvil-local/tokens/${BOB}`)).status).toBe(404);
+  });
+
+  it('decodes the events of a verified contract with its ABI', async () => {
+    const env = await withTokenBlocks(2);
+    await verify(env, TOKEN, TOKEN_ARTIFACT);
+
+    expect((await env.get(`/api/chains/anvil-local/addresses/${TOKEN}/logs`)).body).toMatchObject({
+      logs: [
+        { blockNumber: '2', decoded: { signature: 'Transfer(address,address,uint256)', args: [{ value: ALICE }, { value: BOB }, { value: '2' }] } },
+        { blockNumber: '1', decoded: { name: 'Transfer' } }
+      ],
+      next: null
+    });
   });
 
   it('shows what an address holds of each token', async () => {
