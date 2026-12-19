@@ -47,8 +47,8 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     });
     return ((await response.json()) as { result: unknown }).result;
   };
-  const send = (from: string, to: string | null, data: Hex) =>
-    rpc('eth_sendTransaction', [{ from, ...(to ? { to } : {}), data, gas: '0x200000' }]) as Promise<string>;
+  const send = (from: string, to: string | null, data: Hex, value = '0x0') =>
+    rpc('eth_sendTransaction', [{ from, ...(to ? { to } : {}), data, value, gas: '0x200000' }]) as Promise<string>;
   /** The receipt once the transaction is mined; under load Anvil may answer a moment after the hash. */
   const receipt = async (hash: string) => {
     for (let i = 0; i < 200; i++) {
@@ -225,6 +225,28 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
       span: null, list: '2 items, not listed', points: 'mapping: its entries cannot be listed'
     });
     expect(variables.find((v) => v.label === 'span')!.members!.map((m) => [m.label, m.value])).toEqual([['start', '1'], ['end', '2'], ['keeper', owner]]);
+  });
+
+  it('tries a time-locked call at a later date and leaves the chain as it is', async () => {
+    const [owner] = accounts as [string];
+    const now = async () => Number(((await rpc('eth_getBlockByNumber', ['latest', false])) as { timestamp: string }).timestamp);
+    const unlockTime = (await now()) + 365 * 24 * 3600;
+    const lockArtifact = artifact('HearthTestLock');
+    const deploy = encodeDeployData({ abi: lockArtifact.abi, bytecode: lockArtifact.bytecode.object, args: [BigInt(unlockTime)] });
+    const lock = (await receipt(await send(owner, null, deploy, '0xde0b6b3a7640000'))).contractAddress.toLowerCase();
+    const before = { time: await now(), head: await rpc('eth_blockNumber'), balance: await rpc('eth_getBalance', [lock, 'latest']) };
+    const withdraw = { signature: 'withdraw()', args: [], from: owner };
+    const secondsLeft = { signature: 'secondsLeft()', args: [] };
+
+    expect((await post(`/addresses/${lock}/test-run`, withdraw)).body).toMatchObject({
+      success: false, trace: { contract: 'HearthTestLock', revert: { name: 'StillLocked', args: [{}, { value: String(unlockTime) }] } }
+    });
+    expect((await post(`/addresses/${lock}/test-run`, { ...withdraw, timestamp: unlockTime })).body).toMatchObject({
+      success: true, outputs: [{ name: 'amount', value: '1000000000000000000' }], trace: { calls: [{ to: owner, value: '1000000000000000000' }] }
+    });
+    expect((await post(`/addresses/${lock}/read`, { ...secondsLeft, timestamp: unlockTime - 60 })).body).toMatchObject({ outputs: [{ value: '60' }] });
+
+    expect({ time: await now(), head: await rpc('eth_blockNumber'), balance: await rpc('eth_getBalance', [lock, 'latest']) }).toEqual(before);
   });
 
   it('sends writing calls from a node account and, impersonated, from any address', async () => {

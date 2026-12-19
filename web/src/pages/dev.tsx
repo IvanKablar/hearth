@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { parseEther } from 'viem';
 import { devToken, getJson, postDev, type Chain, type DevState } from '../api.ts';
-import { BlockLink, time } from '../format.tsx';
+import { BlockLink, time, unixOf } from '../format.tsx';
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -18,9 +18,6 @@ const BACK = [
 ];
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-/** A `datetime-local` value as unix seconds; null when empty. */
-const unixOf = (value: string) => (value ? Math.floor(new Date(value).getTime() / 1000) : null);
 
 /** Time travel and other controls of a local dev chain. Changing needs the token Hearth was started with. */
 export function DevPage({ chain }: { chain: Chain }) {

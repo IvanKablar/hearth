@@ -7,6 +7,9 @@ export const shortHash = (hash: string) => `${hash.slice(0, 10)}…${hash.slice(
 
 export const time = (seconds: number) => new Date(seconds * 1000).toLocaleString();
 
+/** A `datetime-local` value as unix seconds; null when empty. */
+export const unixOf = (value: string) => (value ? Math.floor(new Date(value).getTime() / 1000) : null);
+
 export const ether = (wei: string) => `${formatEther(BigInt(wei))} ETH`;
 
 export const gwei = (wei: string) => `${formatGwei(BigInt(wei))} gwei`;

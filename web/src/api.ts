@@ -214,6 +214,14 @@ export interface ReadResult {
   outputs: Decoded['args'];
 }
 
+/** What a writing function would do; nothing was sent. */
+export interface TestRun {
+  success: boolean;
+  /** Empty when it would fail; the trace then says why. */
+  outputs: Decoded['args'];
+  trace: CallFrame;
+}
+
 /** How a contract came to be: by a transaction, or by another contract during one. */
 export interface ContractCreation {
   address: string;

@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { parseEther } from 'viem';
-import { ApiError, getJson, postDev, postJson, type Chain, type ContractFunction, type Decoded, type ReadResult } from './api.ts';
-import { Arguments, TxLink } from './format.tsx';
+import { ApiError, getJson, postDev, postJson, type Chain, type ContractFunction, type Decoded, type ReadResult, type TestRun } from './api.ts';
+import { Arguments, time, TxLink } from './format.tsx';
+import { Frame, RevertReason } from './trace.tsx';
 
 /** What a function call ended with: values, or an error with the decoded revert when there is one. */
 export type CallOutcome = { kind: 'values'; values: Decoded['args'] } | { kind: 'failed'; message: string; revert: Decoded | null } | { kind: 'note'; content: ReactNode };
@@ -34,6 +35,51 @@ export function Outcome({ outcome }: { outcome: CallOutcome }) {
   );
 }
 
+/** The time calls run at, for all functions of the page: a date, or now when empty. Nothing on the chain moves. */
+export function AsOf({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return (
+    <>
+      <div className="as-of">
+        <label>
+          <span>As if it were</span>
+          <input type="datetime-local" value={value} onChange={(event) => onChange(event.target.value)} />
+        </label>
+        {value ? (
+          <button type="button" className="quiet" onClick={() => onChange('')}>
+            Back to now
+          </button>
+        ) : (
+          <span className="muted">now</span>
+        )}
+      </div>
+      <p className="muted narrow">
+        Reads and test runs see this block time; the chain itself stays as it is. They run against today's state: what would
+        have to happen on the chain until then is missing.
+      </p>
+    </>
+  );
+}
+
+/** What a writing function would do: its return values or the reason it fails, and every call it makes. */
+function TestRunResult({ run, at }: { run: TestRun; at: number | null }) {
+  return (
+    <div className={run.success ? 'test-run ok' : 'test-run'}>
+      <p>
+        <strong>{run.success ? 'Would succeed' : 'Would fail'}</strong> {at === null ? 'now' : `at ${time(at)}`}
+        <span className="muted"> · nothing was sent</span>
+      </p>
+      <RevertReason frame={run.trace} />
+      {run.outputs.length > 0 && <Arguments decoded={{ name: '', signature: '', args: run.outputs }} />}
+      <details>
+        <summary>Call tree</summary>
+        <ul className="frames root">
+          <Frame frame={run.trace} />
+        </ul>
+      </details>
+    </div>
+  );
+}
+
 /** Arrays and structs are typed as JSON; the placeholder says so. */
 const placeholderOf = (type: string) => (type.endsWith(']') || type.startsWith('(') ? `${type} as JSON` : type);
 
@@ -42,21 +88,27 @@ export function FunctionForm({
   fn,
   action,
   extra,
-  run
+  run,
+  testRun,
+  at
 }: {
   fn: ContractFunction;
   action: string;
   /** Further fields, e.g. the sender of a transaction. */
   extra?: ReactNode;
   run: (args: string[]) => Promise<CallOutcome>;
+  /** Tries the call without sending it; its button comes first. */
+  testRun?: (args: string[]) => Promise<CallOutcome>;
+  /** The time `run` sees. A new one clears the answer, which would be mistaken for the new time's. */
+  at?: number | null;
 }) {
   const [args, setArgs] = useState<string[]>(() => fn.inputs.map(() => ''));
   const [state, setState] = useState<{ busy: boolean; outcome: CallOutcome | null }>({ busy: false, outcome: null });
+  useEffect(() => setState({ busy: false, outcome: null }), [at]);
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const start = async (call: (args: string[]) => Promise<CallOutcome>) => {
     setState({ busy: true, outcome: null });
-    setState({ busy: false, outcome: await run(args).catch(outcomeOf) });
+    setState({ busy: false, outcome: await call(args).catch(outcomeOf) });
   };
 
   return (
@@ -69,7 +121,12 @@ export function FunctionForm({
         </span>
         {fn.stateMutability === 'payable' && <span className="tag">payable</span>}
       </summary>
-      <form onSubmit={(event) => void submit(event)}>
+      <form
+        onSubmit={(event: FormEvent) => {
+          event.preventDefault();
+          void start(run);
+        }}
+      >
         {fn.inputs.map((input, i) => (
           <label key={i} className="field">
             <span className="mono">{input.name}</span>
@@ -82,22 +139,31 @@ export function FunctionForm({
           </label>
         ))}
         {extra}
-        <button type="submit" disabled={state.busy}>
-          {state.busy ? '…' : action}
-        </button>
+        <div className="actions">
+          {testRun && (
+            <button type="button" className="quiet" disabled={state.busy} onClick={() => void start(testRun)}>
+              Test run
+            </button>
+          )}
+          <button type="submit" disabled={state.busy}>
+            {state.busy ? '…' : action}
+          </button>
+        </div>
       </form>
       {state.outcome && <Outcome outcome={state.outcome} />}
     </details>
   );
 }
 
-/** The reading functions of a verified contract, called against the latest state. */
-export function ReadFunctions({ chain, address, functions }: { chain: Chain; address: string; functions: ContractFunction[] }) {
+/** The reading functions of a verified contract, called against the latest state, as of `at` (unix seconds) or now. */
+export function ReadFunctions({ chain, address, functions, at }: { chain: Chain; address: string; functions: ContractFunction[]; at: number | null }) {
   const [all, setAll] = useState<{ fn: ContractFunction; outcome: CallOutcome }[] | null>(null);
   const read = async (fn: ContractFunction, args: string[]): Promise<CallOutcome> => {
-    const { outputs } = await postJson<ReadResult>(`/api/chains/${chain.id}/addresses/${address}/read`, JSON.stringify({ signature: fn.signature, args }));
+    const body = { signature: fn.signature, args, ...(at === null ? {} : { timestamp: at }) };
+    const { outputs } = await postJson<ReadResult>(`/api/chains/${chain.id}/addresses/${address}/read`, JSON.stringify(body));
     return { kind: 'values', values: outputs };
   };
+  useEffect(() => setAll(null), [at]);
   const withoutInputs = functions.filter((fn) => fn.inputs.length === 0);
 
   const readAll = async () => {
@@ -132,7 +198,7 @@ export function ReadFunctions({ chain, address, functions }: { chain: Chain; add
       )}
       <div className="fns">
         {functions.map((fn) => (
-          <FunctionForm key={fn.signature} fn={fn} action="Read" run={(args) => read(fn, args)} />
+          <FunctionForm key={fn.signature} fn={fn} action="Read" run={(args) => read(fn, args)} at={at} />
         ))}
       </div>
     </>
@@ -140,16 +206,19 @@ export function ReadFunctions({ chain, address, functions }: { chain: Chain; add
 }
 
 /** One writing function with the ether it sends, if it takes any. */
-function WriteForm({ chain, address, fn, from }: { chain: Chain; address: string; fn: ContractFunction; from: string }) {
+function WriteForm({ chain, address, fn, from, at }: { chain: Chain; address: string; fn: ContractFunction; from: string; at: number | null }) {
   const [ether, setEther] = useState('');
-  const run = async (args: string[]): Promise<CallOutcome> => {
+  const path = `/api/chains/${chain.id}/addresses/${address}`;
+  const callOf = (args: string[]) => {
     const value = ether.trim() ? parseEther(ether.trim()).toString() : undefined;
-    const { hash } = await postDev<{ hash: string }>(`/api/chains/${chain.id}/addresses/${address}/write`, {
-      signature: fn.signature,
-      args,
-      from: from.trim(),
-      ...(value ? { value } : {})
-    });
+    return { signature: fn.signature, args, from: from.trim(), ...(value ? { value } : {}) };
+  };
+  const testRun = async (args: string[]): Promise<CallOutcome> => {
+    const result = await postJson<TestRun>(`${path}/test-run`, JSON.stringify({ ...callOf(args), ...(at === null ? {} : { timestamp: at }) }));
+    return { kind: 'note', content: <TestRunResult run={result} at={at} /> };
+  };
+  const run = async (args: string[]): Promise<CallOutcome> => {
+    const { hash } = await postDev<{ hash: string }>(`${path}/write`, callOf(args));
     return {
       kind: 'note',
       content: (
@@ -166,14 +235,14 @@ function WriteForm({ chain, address, fn, from }: { chain: Chain; address: string
         <input value={ether} onChange={(event) => setEther(event.target.value)} placeholder="0" />
       </label>
     ) : undefined;
-  return <FunctionForm fn={fn} action="Send" extra={extra} run={run} />;
+  return <FunctionForm fn={fn} action="Send now" extra={extra} run={run} testRun={testRun} />;
 }
 
 /**
- * The writing functions of a verified contract on a dev chain. Each call is tried first and sent only when it
- * would not revert; it goes out from an account of the node or, impersonated, from any address.
+ * The writing functions of a verified contract on a dev chain. A test run sees the time `at` and sends nothing; sending
+ * always happens now. Each call is tried first and sent only when it would not revert; it goes out from an account of the node or, impersonated, from any address.
  */
-export function WriteFunctions({ chain, address, functions }: { chain: Chain; address: string; functions: ContractFunction[] }) {
+export function WriteFunctions({ chain, address, functions, at }: { chain: Chain; address: string; functions: ContractFunction[]; at: number | null }) {
   const [accounts, setAccounts] = useState<string[]>([]);
   const [from, setFrom] = useState('');
 
@@ -200,11 +269,11 @@ export function WriteFunctions({ chain, address, functions }: { chain: Chain; ad
       </label>
       <p className="muted narrow">
         Any address can send on Anvil (impersonation); it needs ether for the gas, which the control panel can give it.
-        Sending needs the dev token saved in the control panel.
+        Sending needs the dev token saved in the control panel; a test run does not.
       </p>
       <div className="fns">
         {functions.map((fn) => (
-          <WriteForm key={fn.signature} chain={chain} address={address} fn={fn} from={from} />
+          <WriteForm key={fn.signature} chain={chain} address={address} fn={fn} from={from} at={at} />
         ))}
       </div>
     </>

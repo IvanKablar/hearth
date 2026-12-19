@@ -60,6 +60,31 @@ function nodeMessage(error: unknown): string {
 
 const quantity = (value: bigint) => `0x${value.toString(16)}`;
 
+/** Code that returns the block time it sees; run without being deployed. */
+const CLOCK_CODE = '0x4260005260206000f3';
+
+/** Any time no chain is at: 18 May 2033. */
+const PROBE_TIME = 2_000_000_000;
+
+const callObject = ({ to, data, from, value }: CallRequest) => ({
+  to,
+  data,
+  ...(from ? { from } : {}),
+  ...(value ? { value: quantity(value) } : {})
+});
+
+const frameOf = (raw: RawFrame): EvmCallFrame => ({
+  type: raw.type,
+  from: lower(raw.from),
+  to: raw.to ? lower(raw.to) : null,
+  value: BigInt(raw.value ?? '0x0'),
+  gasUsed: BigInt(raw.gasUsed),
+  input: raw.input,
+  output: raw.output ?? null,
+  error: raw.error ?? null,
+  calls: (raw.calls ?? []).map(frameOf)
+});
+
 /**
  * Reads an EVM chain over JSON-RPC. Adapters for concrete chains set the capabilities.
  *
@@ -72,6 +97,8 @@ export class EvmAdapter implements ChainAdapter {
   readonly chain: ChainRef;
   readonly capabilities: ChainCapabilities;
   protected readonly client: PublicClient;
+  /** Set once the node has shown that it runs calls at another time. */
+  private otherTimes = false;
 
   constructor(chain: ChainRef, capabilities: ChainCapabilities, rpcUrl: string) {
     this.chain = chain;
@@ -155,10 +182,9 @@ export class EvmAdapter implements ChainAdapter {
     };
   }
 
-  async call({ to, data, from, value }: CallRequest): Promise<CallResult> {
-    const request = { to, data, ...(from ? { from } : {}), ...(value ? { value: quantity(value) } : {}) };
+  async call(request: CallRequest): Promise<CallResult> {
     try {
-      const output = (await this.request('eth_call', [request, 'latest'])) as string;
+      const output = await this.ethCall(callObject(request), request.timestamp);
       return { success: true, output, error: null };
     } catch (error) {
       const output = revertDataOf(error);
@@ -166,6 +192,37 @@ export class EvmAdapter implements ChainAdapter {
       if (output === null && !/revert/i.test(nodeMessage(error))) throw error;
       return { success: false, output, error: nodeMessage(error) };
     }
+  }
+
+  async traceCall(request: CallRequest): Promise<EvmCallFrame> {
+    try {
+      return frameOf(await this.debugCall(callObject(request), request.timestamp));
+    } catch (error) {
+      // E.g. a sender without the ether it wants to send: the node refuses before anything runs.
+      throw new Error(nodeMessage(error), { cause: error });
+    }
+  }
+
+  async callsAtOtherTimes(): Promise<boolean> {
+    if (this.otherTimes) return true;
+    const probe = { data: CLOCK_CODE };
+    const answers = await Promise.all([
+      this.ethCall(probe, PROBE_TIME),
+      ...(this.capabilities.traces ? [this.debugCall(probe, PROBE_TIME).then((frame) => frame.output ?? '0x')] : [])
+    ]).catch(() => []);
+    this.otherTimes = answers.length > 0 && answers.every((answer) => answer !== '0x' && BigInt(answer) === BigInt(PROBE_TIME));
+    return this.otherTimes;
+  }
+
+  private ethCall(call: object, timestamp: number | undefined): Promise<string> {
+    // State overrides come third, block overrides fourth.
+    const at = timestamp === undefined ? [] : [{}, { time: quantity(BigInt(timestamp)) }];
+    return this.request('eth_call', [call, 'latest', ...at]) as Promise<string>;
+  }
+
+  private debugCall(call: object, timestamp: number | undefined): Promise<RawFrame> {
+    const at = timestamp === undefined ? {} : { blockOverrides: { time: quantity(BigInt(timestamp)) } };
+    return this.request('debug_traceCall', [call, 'latest', { tracer: 'callTracer', ...at }]) as Promise<RawFrame>;
   }
 
   async storageAt(address: string, slot: bigint): Promise<string> {
@@ -217,18 +274,7 @@ export class EvmAdapter implements ChainAdapter {
       if (error instanceof Error && /not found/i.test(error.message)) return null;
       throw error;
     }
-    const frame = (f: RawFrame): EvmCallFrame => ({
-      type: f.type,
-      from: lower(f.from),
-      to: f.to ? lower(f.to) : null,
-      value: BigInt(f.value ?? '0x0'),
-      gasUsed: BigInt(f.gasUsed),
-      input: f.input,
-      output: f.output ?? null,
-      error: f.error ?? null,
-      calls: (f.calls ?? []).map(frame)
-    });
-    return frame(raw);
+    return frameOf(raw);
   }
 
   private header(number: bigint, hash: string, parentHash: string, timestamp: bigint, count: number): BlockHeader {

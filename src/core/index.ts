@@ -96,6 +96,8 @@ export interface CallRequest {
   readonly from?: string;
   /** In wei. */
   readonly value?: bigint;
+  /** The block time the call sees, in unix seconds; the latest block's when left out. Ask `callsAtOtherTimes` first. */
+  readonly timestamp?: number;
 }
 
 /** What a call returned, or why it failed. */
@@ -162,6 +164,10 @@ export interface ChainAdapter {
   trace(hash: string): Promise<EvmCallFrame | null>;
   /** Runs a call against the latest state without sending a transaction. A revert is a result, not an error. */
   call(request: CallRequest): Promise<CallResult>;
+  /** The call tree of such a call; only when `capabilities.traces` is set. */
+  traceCall(request: CallRequest): Promise<EvmCallFrame>;
+  /** Whether the node really uses `timestamp`: some ignore it and would answer as of now. */
+  callsAtOtherTimes(): Promise<boolean>;
   /** The 32-byte word in a storage slot of the address now, as hex. */
   storageAt(address: string, slot: bigint): Promise<string>;
   /** Present exactly when `capabilities.devControls` is set. */

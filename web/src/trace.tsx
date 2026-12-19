@@ -22,7 +22,8 @@ export function RevertReason({ frame }: { frame: CallFrame }) {
   );
 }
 
-function Frame({ frame }: { frame: CallFrame }) {
+/** One call with the calls it made. */
+export function Frame({ frame }: { frame: CallFrame }) {
   const callName = frame.call ? frame.call.name : frame.input.length >= 10 ? frame.input.slice(0, 10) : null;
   return (
     <li className={frame.error ? 'frame failed' : 'frame'}>

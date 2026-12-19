@@ -64,6 +64,32 @@ contract HearthTestFactory {
     }
 }
 
+/// Ether that stays locked until a date: calls whose answer depends on the block time.
+contract HearthTestLock {
+    event Withdrawn(address indexed owner, uint256 amount);
+
+    error StillLocked(uint256 time, uint256 unlockTime);
+
+    address payable public immutable owner;
+    uint256 public immutable unlockTime;
+
+    constructor(uint256 unlockTime_) payable {
+        owner = payable(msg.sender);
+        unlockTime = unlockTime_;
+    }
+
+    function secondsLeft() external view returns (uint256) {
+        return block.timestamp < unlockTime ? unlockTime - block.timestamp : 0;
+    }
+
+    function withdraw() external returns (uint256 amount) {
+        if (block.timestamp < unlockTime) revert StillLocked(block.timestamp, unlockTime);
+        amount = address(this).balance;
+        owner.transfer(amount);
+        emit Withdrawn(owner, amount);
+    }
+}
+
 /// A library with an external function: deployed on its own, its code starts with its own address.
 library HearthTestLib {
     function twice(uint256 value) external pure returns (uint256) {

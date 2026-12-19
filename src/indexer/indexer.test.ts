@@ -95,6 +95,14 @@ class FakeChain implements ChainAdapter {
     return { success: true, output: '0x', error: null };
   }
 
+  async traceCall(): Promise<EvmCallFrame> {
+    throw new Error('not used here');
+  }
+
+  async callsAtOtherTimes(): Promise<boolean> {
+    return false;
+  }
+
   async storageAt(): Promise<string> {
     return `0x${'0'.repeat(64)}`;
   }

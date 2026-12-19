@@ -99,6 +99,8 @@ interface Options {
   trace?: EvmCallFrame | null;
   traces?: boolean;
   call?: (request: CallRequest) => Promise<CallResult>;
+  traceCall?: (request: CallRequest) => Promise<EvmCallFrame>;
+  callsAtOtherTimes?: boolean;
   dev?: DevControls;
   block?: (number: bigint) => Promise<BlockHeader | null>;
   devToken?: string;
@@ -106,7 +108,7 @@ interface Options {
   storageAt?: (address: string, slot: bigint) => Promise<string>;
 }
 
-function setup({ account, trace = null, traces = true, call, dev, block: blockOf, devToken, devSnapshots, storageAt }: Options = {}) {
+function setup({ account, trace = null, traces = true, call, traceCall, callsAtOtherTimes = true, dev, block: blockOf, devToken, devSnapshots, storageAt }: Options = {}) {
   const adapter: ChainAdapter = {
     chain,
     capabilities: { ...ANVIL_CAPABILITIES, traces },
@@ -118,6 +120,8 @@ function setup({ account, trace = null, traces = true, call, dev, block: blockOf
     tokenInfo: async (address) => ({ address, name: 'Token', symbol: 'TOK', decimals: 2 }),
     trace: async () => trace,
     call: call ?? (async () => ({ success: true, output: '0x', error: null })),
+    traceCall: traceCall ?? (async () => Promise.reject(new Error('no trace'))),
+    callsAtOtherTimes: async () => callsAtOtherTimes,
     storageAt: storageAt ?? (async () => `0x${'0'.repeat(64)}`),
     ...(dev ? { dev } : {})
   };
@@ -676,5 +680,48 @@ describe('API for the dev controls', () => {
     expect((await write({ signature: 'name()', args: [], from: BOB })).body).toEqual({ error: 'name() only reads; use read' });
     expect((await write({ ...transfer, from: BOB, value: '1' })).body).toEqual({ error: 'transfer(address,uint256) takes no ether' });
     expect((await write({ ...transfer, from: 'me' })).status).toBe(400);
+  });
+
+  it('reads and tries calls at another time, without a token and without sending', async () => {
+    const seen: CallRequest[] = [];
+    const frame = { type: 'CALL', from: BOB, to: TOKEN, value: 0n, gasUsed: 30000n, input: '0x', error: null, calls: [] };
+    const env = setup({
+      call: async (request) => {
+        seen.push(request);
+        return { success: true, output: encodeAbiParameters([{ type: 'uint256' }], [7n]), error: null };
+      },
+      traceCall: async (request) => {
+        seen.push(request);
+        return request.from === ALICE
+          ? { ...frame, error: 'execution reverted', output: encodeErrorResult({ abi: TOKEN_ABI, errorName: 'NotEnough', args: [1n, 5n] }) }
+          : { ...frame, output: encodeAbiParameters([{ type: 'bool' }], [true]) };
+      }
+    });
+    await env.storage.saveBlocks(chain.id, [tokenBlock(1n)]);
+    await env.post(`/api/chains/anvil-local/contracts/${TOKEN}/verification`, JSON.stringify(TOKEN_ARTIFACT));
+    const base = `/api/chains/anvil-local/addresses/${TOKEN}`;
+    const balance = { signature: 'balanceOf(address)', args: [ALICE] };
+    const transfer = { signature: 'transfer(address,uint256)', args: [ALICE, '5'] };
+    const testRun = (body: unknown) => env.post(`${base}/test-run`, JSON.stringify(body));
+
+    expect((await env.post(`${base}/read`, JSON.stringify({ ...balance, timestamp: 2000000000 }))).body).toMatchObject({ outputs: [{ value: '7' }] });
+    expect(await testRun({ ...transfer, from: BOB, timestamp: 2000000000 })).toMatchObject({
+      status: 200, body: { success: true, outputs: [{ value: true }], trace: { contract: 'Token' } }
+    });
+    expect((await testRun({ ...transfer, from: ALICE })).body).toMatchObject({ success: false, outputs: [], trace: { revert: { name: 'NotEnough' } } });
+    expect(seen.map((request) => request.timestamp)).toEqual([2000000000, 2000000000, undefined]);
+
+    for (const timestamp of ['2000000000', 1.5, 0, -1, 1e15]) expect((await testRun({ ...transfer, from: BOB, timestamp })).status).toBe(400);
+    expect((await testRun({ signature: 'name()', args: [], from: BOB })).body).toEqual({ error: 'name() only reads; use read' });
+  });
+
+  it('says so when the node would ignore the time, instead of answering as of now', async () => {
+    const env = setup({ callsAtOtherTimes: false });
+    await env.storage.saveBlocks(chain.id, [tokenBlock(1n)]);
+    await env.post(`/api/chains/anvil-local/contracts/${TOKEN}/verification`, JSON.stringify(TOKEN_ARTIFACT));
+
+    const answer = await env.post(`/api/chains/anvil-local/addresses/${TOKEN}/read`, JSON.stringify({ signature: 'name()', args: [], timestamp: 2000000000 }));
+
+    expect(answer).toEqual({ status: 501, body: { error: 'The node of Anvil anvil-local cannot run calls at another time' } });
   });
 });

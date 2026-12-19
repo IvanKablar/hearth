@@ -1,7 +1,7 @@
 import { Fragment, useContext, useEffect, useState, type ChangeEvent } from 'react';
 import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type FunctionGas, type LogPage, type StorageVariable, type StorageView, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
-import { ReadFunctions, WriteFunctions } from '../contract-functions.tsx';
-import { AddressLink, Arguments, BlockLink, ether, LabelsContext, tokenAmount, TokenLink, TxLink, Value, Verified } from '../format.tsx';
+import { AsOf, ReadFunctions, WriteFunctions } from '../contract-functions.tsx';
+import { AddressLink, Arguments, BlockLink, ether, LabelsContext, tokenAmount, TokenLink, TxLink, unixOf, Value, Verified } from '../format.tsx';
 import { Link } from '../router.tsx';
 import { TransactionTable } from '../transaction-table.tsx';
 import { TransferTable } from '../transfer-table.tsx';
@@ -76,6 +76,7 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
   const [transfers, setTransfers] = useState<TransferPage | null>(null);
   const [error, setError] = useState('');
   const [functions, setFunctions] = useState<ContractFunctions | null>(null);
+  const [asOf, setAsOf] = useState('');
   const [holdings, setHoldings] = useState<TokenBalances | null>(null);
   const [events, setEvents] = useState<LogPage | null>(null);
   const [gas, setGas] = useState<FunctionGas[] | null>(null);
@@ -224,7 +225,8 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
       {functions && (
         <section>
           <h3>Read contract</h3>
-          <ReadFunctions chain={chain} address={details.address} functions={functions.reads} />
+          <AsOf value={asOf} onChange={setAsOf} />
+          <ReadFunctions chain={chain} address={details.address} functions={functions.reads} at={unixOf(asOf)} />
         </section>
       )}
 
@@ -275,7 +277,8 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
       {functions && chain.capabilities.devControls && (
         <section>
           <h3>Write contract</h3>
-          <WriteFunctions chain={chain} address={details.address} functions={functions.writes} />
+          <AsOf value={asOf} onChange={setAsOf} />
+          <WriteFunctions chain={chain} address={details.address} functions={functions.writes} at={unixOf(asOf)} />
         </section>
       )}
 

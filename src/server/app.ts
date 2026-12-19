@@ -1,5 +1,5 @@
 import { Hono, type Context } from 'hono';
-import type { DevControls } from '../core/index.ts';
+import type { DevControls, DevTransaction } from '../core/index.ts';
 import { toFunctionSelector, type Abi, type AbiFunction } from 'viem';
 import { basicAuth } from 'hono/basic-auth';
 import { bodyLimit } from 'hono/body-limit';
@@ -49,6 +49,9 @@ const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
 /** Blocks mined per request. Anvil keeps the state of recent blocks in memory; thousands at once can exhaust it. */
 const MAX_MINED_BLOCKS = 20;
 
+/** The end of the year 9999; later dates cannot be shown. */
+const MAX_TIMESTAMP = 253402300799;
+
 /** JSON has no bigint; numbers such as block numbers and wei amounts travel as decimal strings. */
 function plain(data: unknown): unknown {
   return JSON.parse(JSON.stringify(data, (_key, value: unknown) => (typeof value === 'bigint' ? value.toString() : value)));
@@ -96,6 +99,13 @@ async function jsonBody(c: Context): Promise<unknown> {
 function callBody(body: unknown): { signature: string; args: unknown[] } | null {
   const { signature, args } = (body ?? {}) as { signature?: unknown; args?: unknown };
   return typeof signature === 'string' && Array.isArray(args) ? { signature, args } : null;
+}
+
+/** A checked call of a writing function, ready to run or to send. */
+interface WritingCall {
+  readonly abi: readonly unknown[];
+  readonly fn: AbiFunction;
+  readonly transaction: DevTransaction;
 }
 
 const reads = (mutability: string) => mutability === 'view' || mutability === 'pure';
@@ -166,6 +176,29 @@ export function createApp({ chains, storage, live, labels, password, devToken, d
   const tokenInfos = async (chain: ChainAdapter, tokens: readonly string[]) => {
     const infos = await Promise.all([...new Set(tokens)].map((token) => chain.tokenInfo(token).catch(() => null)));
     return Object.fromEntries(infos.flatMap((info) => (info ? [[info.address, info]] : [])));
+  };
+
+  /** A call tree with contract names, decoded calls and revert reasons, as far as the contracts are verified. */
+  const describedTrace = async (chain: ChainAdapter, trace: EvmCallFrame): Promise<unknown> => {
+    const verifier = verifiers.get(chain.chain.id)!;
+    const contracts = new Map<string, EvmVerifiedContract>();
+    for (const address of new Set(addressesIn(trace))) {
+      const contract = await verifier.verified(address).catch(() => null);
+      if (contract) contracts.set(address, contract);
+    }
+    const allAbis = [...contracts.values()].map((contract) => contract.artifact.abi);
+    const describe = (frame: EvmCallFrame): unknown => {
+      const own = frame.to ? contracts.get(frame.to) : undefined;
+      return {
+        ...frame,
+        contract: own ? own.artifact.name : null,
+        call: own ? decodeCall(frame.input, own.artifact.abi) : null,
+        // An inner contract's error travels up unchanged, so every known ABI may explain it.
+        revert: frame.error ? decodeRevert(frame.output, own ? [own.artifact.abi, ...allAbis] : allAbis) : null,
+        calls: frame.calls.map(describe)
+      };
+    };
+    return describe(trace);
   };
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
@@ -244,26 +277,7 @@ export function createApp({ chains, storage, live, labels, password, devToken, d
     if (!HASH.test(hash)) return c.json({ error: `${hash} is not a transaction hash` }, 400);
     const trace = await chain.trace(hash);
     if (!trace) return notFound(c, `Trace of ${hash}`);
-
-    const verifier = verifiers.get(chain.chain.id)!;
-    const contracts = new Map<string, EvmVerifiedContract>();
-    for (const address of new Set(addressesIn(trace))) {
-      const contract = await verifier.verified(address).catch(() => null);
-      if (contract) contracts.set(address, contract);
-    }
-    const allAbis = [...contracts.values()].map((contract) => contract.artifact.abi);
-    const describe = (frame: EvmCallFrame): unknown => {
-      const own = frame.to ? contracts.get(frame.to) : undefined;
-      return {
-        ...frame,
-        contract: own ? own.artifact.name : null,
-        call: own ? decodeCall(frame.input, own.artifact.abi) : null,
-        // An inner contract's error travels up unchanged, so every known ABI may explain it.
-        revert: frame.error ? decodeRevert(frame.output, own ? [own.artifact.abi, ...allAbis] : allAbis) : null,
-        calls: frame.calls.map(describe)
-      };
-    };
-    return c.json(plain({ trace: describe(trace) }));
+    return c.json(plain({ trace: await describedTrace(chain, trace) }));
   });
 
   // An address: its current state, read live from the node, its contract and its transactions page by page.
@@ -373,7 +387,20 @@ export function createApp({ chains, storage, live, labels, password, devToken, d
     return c.json(contractFunctions(contract.artifact.abi));
   });
 
-  // Calls a reading function of a verified contract against the latest state; sends no transaction.
+  /** The `timestamp` of a request, or the answer that refuses it; undefined means now. */
+  const timeOf = async (c: Context, chain: ChainAdapter, raw: unknown): Promise<{ timestamp?: number; refused?: Response }> => {
+    const { timestamp } = (raw ?? {}) as { timestamp?: unknown };
+    if (timestamp === undefined) return {};
+    if (typeof timestamp !== 'number' || !Number.isInteger(timestamp) || timestamp < 1 || timestamp > MAX_TIMESTAMP) {
+      return { refused: c.json({ error: 'Expected `timestamp` in unix seconds' }, 400) };
+    }
+    if (!(await chain.callsAtOtherTimes())) {
+      return { refused: c.json({ error: `The node of ${chain.chain.name} cannot run calls at another time` }, 501) };
+    }
+    return { timestamp };
+  };
+
+  // Calls a reading function of a verified contract against the latest state, as of now or of `timestamp`; sends no transaction.
   app.post(
     '/api/chains/:id/addresses/:address/read',
     bodyLimit({ maxSize: MAX_CALL_BYTES, onError: (c) => c.json({ error: 'The arguments are larger than 256 KB' }, 413) }),
@@ -382,8 +409,11 @@ export function createApp({ chains, storage, live, labels, password, devToken, d
       if (!chain) return unknownChain(c);
       const address = c.req.param('address').toLowerCase();
       if (!ADDRESS.test(address)) return notAnAddress(c, address);
-      const body = callBody(await jsonBody(c));
+      const raw = await jsonBody(c);
+      const body = callBody(raw);
       if (!body) return c.json({ error: 'Expected JSON with signature and args' }, 400);
+      const { timestamp, refused } = await timeOf(c, chain, raw);
+      if (refused) return refused;
       const contract = await verifiers.get(chain.chain.id)!.verified(address).catch(() => null);
       if (!contract) return notFound(c, `Verified contract ${address}`);
       const { abi } = contract.artifact;
@@ -397,7 +427,7 @@ export function createApp({ chains, storage, live, labels, password, devToken, d
         if (error instanceof ArgumentError) return c.json({ error: error.message }, 400);
         throw error;
       }
-      const result = await chain.call({ to: address, data: call.data });
+      const result = await chain.call({ to: address, data: call.data, ...(timestamp === undefined ? {} : { timestamp }) });
       if (!result.success) {
         return c.json(plain({ error: result.error ?? 'The call failed', revert: decodeRevert(result.output, [abi]) }), 422);
       }
@@ -493,6 +523,59 @@ export function createApp({ chains, storage, live, labels, password, devToken, d
     return c.json({ error: `Nothing found for "${term}"` }, 404);
   });
 
+  /** The call of a writing function as a form sends it (signature, args, from, value), or the answer that refuses it. */
+  const writingCall = async (c: Context, chain: ChainAdapter, raw: unknown): Promise<WritingCall | { refused: Response }> => {
+    const address = c.req.param('address')!.toLowerCase();
+    if (!ADDRESS.test(address)) return { refused: notAnAddress(c, address) };
+    const body = callBody(raw);
+    const { from, value } = (raw ?? {}) as { from?: unknown; value?: unknown };
+    if (!body) return { refused: c.json({ error: 'Expected JSON with signature and args' }, 400) };
+    if (typeof from !== 'string' || !ADDRESS.test(from.toLowerCase())) return { refused: c.json({ error: 'Expected `from`, the sending address' }, 400) };
+    if (value !== undefined && (typeof value !== 'string' || !/^\d+$/.test(value))) return { refused: c.json({ error: 'Expected `value` in wei as a decimal string' }, 400) };
+    const contract = await verifiers.get(chain.chain.id)!.verified(address).catch(() => null);
+    if (!contract) return { refused: notFound(c, `Verified contract ${address}`) };
+    const { abi } = contract.artifact;
+    const fn = findFunction(abi, body.signature);
+    if (fn && reads(fn.stateMutability)) return { refused: c.json({ error: `${body.signature} only reads; use read` }, 400) };
+    if (fn && fn.stateMutability !== 'payable' && value && value !== '0') return { refused: c.json({ error: `${body.signature} takes no ether` }, 400) };
+
+    let call;
+    try {
+      call = encodeCall(abi, body.signature, body.args);
+    } catch (error) {
+      if (error instanceof ArgumentError) return { refused: c.json({ error: error.message }, 400) };
+      throw error;
+    }
+    const transaction: DevTransaction = { from: from.toLowerCase(), to: address, data: call.data, ...(value ? { value: BigInt(value) } : {}) };
+    return { abi, fn: call.fn, transaction };
+  };
+
+  // Runs a writing function without sending it: what it would return or why it would fail, with its call tree, as of now
+  // or of `timestamp`. Nothing changes, so no dev token is asked.
+  app.post(
+    '/api/chains/:id/addresses/:address/test-run',
+    bodyLimit({ maxSize: MAX_CALL_BYTES, onError: (c) => c.json({ error: 'The arguments are larger than 256 KB' }, 413) }),
+    async (c) => {
+      const chain = chainOf(c);
+      if (!chain) return unknownChain(c);
+      if (!chain.capabilities.traces) return c.json({ error: `${chain.chain.name} offers no traces` }, 501);
+      const raw = await jsonBody(c);
+      const call = await writingCall(c, chain, raw);
+      if ('refused' in call) return call.refused;
+      const { timestamp, refused } = await timeOf(c, chain, raw);
+      if (refused) return refused;
+
+      let trace;
+      try {
+        trace = await chain.traceCall({ ...call.transaction, ...(timestamp === undefined ? {} : { timestamp }) });
+      } catch (error) {
+        return c.json({ error: error instanceof Error ? error.message : String(error) }, 502);
+      }
+      const outputs = trace.error ? [] : decodeResult(call.fn, trace.output ?? '0x');
+      return c.json(plain({ success: !trace.error, outputs, trace: await describedTrace(chain, trace) }));
+    }
+  );
+
   // Sends a transaction to a writing function of a verified contract, from an account of the node or any address
   // (impersonated). It is tried first against the latest state; a call that would revert is not sent.
   app.post(
@@ -500,29 +583,9 @@ export function createApp({ chains, storage, live, labels, password, devToken, d
     bodyLimit({ maxSize: MAX_CALL_BYTES, onError: (c) => c.json({ error: 'The arguments are larger than 256 KB' }, 413) }),
     devRoute(true, async (c, dev) => {
       const chain = chainOf(c)!;
-      const address = c.req.param('address')!.toLowerCase();
-      if (!ADDRESS.test(address)) return notAnAddress(c, address);
-      const raw = await jsonBody(c);
-      const body = callBody(raw);
-      const { from, value } = (raw ?? {}) as { from?: unknown; value?: unknown };
-      if (!body) return c.json({ error: 'Expected JSON with signature and args' }, 400);
-      if (typeof from !== 'string' || !ADDRESS.test(from.toLowerCase())) return c.json({ error: 'Expected `from`, the sending address' }, 400);
-      if (value !== undefined && (typeof value !== 'string' || !/^\d+$/.test(value))) return c.json({ error: 'Expected `value` in wei as a decimal string' }, 400);
-      const contract = await verifiers.get(chain.chain.id)!.verified(address).catch(() => null);
-      if (!contract) return notFound(c, `Verified contract ${address}`);
-      const { abi } = contract.artifact;
-      const fn = findFunction(abi, body.signature);
-      if (fn && reads(fn.stateMutability)) return c.json({ error: `${body.signature} only reads; use read` }, 400);
-      if (fn && fn.stateMutability !== 'payable' && value && value !== '0') return c.json({ error: `${body.signature} takes no ether` }, 400);
-
-      let call;
-      try {
-        call = encodeCall(abi, body.signature, body.args);
-      } catch (error) {
-        if (error instanceof ArgumentError) return c.json({ error: error.message }, 400);
-        throw error;
-      }
-      const transaction = { from: from.toLowerCase(), to: address, data: call.data, ...(value ? { value: BigInt(value) } : {}) };
+      const call = await writingCall(c, chain, await jsonBody(c));
+      if ('refused' in call) return call.refused;
+      const { abi, transaction } = call;
       const trial = await chain.call(transaction);
       if (!trial.success) {
         return c.json(plain({ error: trial.error ?? 'The call would fail', revert: decodeRevert(trial.output, [abi]) }), 422);

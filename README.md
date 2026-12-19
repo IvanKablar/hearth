@@ -139,6 +139,15 @@ A contract's page sums the gas of the transactions sent straight to it, per call
 average and most gas. Calls made by other contracts are not counted (they are not transactions of their own). It comes
 from the stored transactions; the node is not asked.
 
+### Test run at another time
+
+The functions of a verified contract have a date field, "As if it were". Reading functions are then called with that
+block time, and "Test run" next to a writing function shows what it would return or why it would fail, with its call
+tree. Nothing is sent and the chain's clock stays where it is, so it disturbs nobody on a shared chain and needs no dev
+token. Nodes take the time as a block override of `eth_call` and `debug_traceCall`; Hearth checks once whether the node
+really uses it and refuses otherwise. Limits: one call against today's state (what would have to happen until then is
+missing), the block number stays the latest one, and rules outside the chain are not seen.
+
 ### Control panel (dev chains)
 
 On a chain with dev controls (Anvil) the control panel moves the clock and changes the chain:
