@@ -52,8 +52,8 @@ const indexer = new Indexer(anvil, storage, (event) => {
     // New contracts often come with a new build: then every contract not verified yet gets another try.
     const read = await artifacts.refresh();
     logArtifacts(read);
-    if (read.length > 0) await verifier.verifyCreatedContracts();
-    else await verifier.verifyCreatedIn(event.blocks);
+    const count = read.length > 0 ? await verifier.verifyCreatedContracts() : await verifier.verifyCreatedIn(event.blocks);
+    if (count > 0) live.publish({ type: 'verified', chainId: anvil.chain.id });
   });
 });
 
@@ -88,6 +88,8 @@ serve({ fetch: app.fetch, hostname: host, port, ...https }, (info) => {
   // Contracts stored before the artifacts came in.
   verifyLater(async () => {
     const count = await verifier.verifyCreatedContracts();
-    if (count > 0) console.log(`Verified ${count} contracts against the artifacts`);
+    if (count === 0) return;
+    console.log(`Verified ${count} contracts against the artifacts`);
+    live.publish({ type: 'verified', chainId: anvil.chain.id });
   });
 });

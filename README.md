@@ -57,7 +57,8 @@ batch. Block, transactions, logs and cursor are written in
 one database transaction.
 
 When Anvil restarts, the stored cursor block no longer exists on the chain; the indexer clears the chain and
-reads it again from genesis. The server sends `blocks` and `reset` as server-sent events.
+reads it again from genesis. The server sends `blocks`, `reset` and `verified` (contracts got their names) as
+server-sent events.
 
 The web app shows the newest blocks and transactions live, pages for a block, a transaction (with its logs)
 and an address, and a search for block numbers, hashes and addresses. Balance and nonce of an address are read
@@ -125,6 +126,16 @@ functions without arguments at once. Cost: one `eth_call` per function read.
 
 The page of an address lists the events it emitted, newest first and page by page, decoded with its ABI when it is
 verified and as well-known token events otherwise. They come from the stored logs; the node is not asked.
+
+### Live events of all contracts (Anvil only)
+
+`/events` lists the events of all contracts, newest first, and new ones appear by themselves, so a process over several
+contracts can be followed on one page. It can be narrowed to a contract and an event; the filter is part of the
+address (`/events?contract=0x…&event=Transfer`). An event the contract's own ABI does not know is named by the other
+verified contracts, e.g. when it comes from behind a proxy. Everything comes from the stored logs.
+
+**This is a feature for Anvil only** (capability `chainEvents`): on a real chain far too many events arrive to be read,
+and every look at the page searches all logs for what there is to choose from. There it is neither linked nor served.
 
 ### Names for addresses
 

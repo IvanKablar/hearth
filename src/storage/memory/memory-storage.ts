@@ -5,13 +5,16 @@ import type {
   ChainCursor,
   EvmArtifact,
   EvmContractCreation,
+  EvmEmittedEvent,
   EvmFunctionGas,
   EvmLog,
+  EvmTimedLog,
   EvmTokenBalance,
   EvmTokenHolder,
   EvmTokenTransfer,
   EvmTransaction,
   EvmVerifiedContract,
+  LogFilter,
   LogPosition,
   Storage,
   TokenStandard,
@@ -36,6 +39,10 @@ const newestTransferFirst = (a: EvmTokenTransfer, b: EvmTokenTransfer) => (trans
 
 const newestFirst = (a: EvmTransaction, b: EvmTransaction) =>
   a.blockNumber === b.blockNumber ? b.index - a.index : a.blockNumber < b.blockNumber ? 1 : -1;
+
+const logBefore = (a: LogPosition, b: LogPosition) => a.blockNumber < b.blockNumber || (a.blockNumber === b.blockNumber && a.index < b.index);
+
+const newestLogFirst = (a: EvmLog, b: EvmLog) => (logBefore(a, b) ? 1 : logBefore(b, a) ? -1 : 0);
 
 /** Keeps everything in memory. For tests and short local runs without Postgres. */
 export class MemoryStorage implements Storage {
@@ -100,9 +107,26 @@ export class MemoryStorage implements Storage {
     return this.blocksOf(chainId)
       .flatMap((block) => block.logs)
       .filter((log) => log.address === address)
-      .filter((log) => !before || log.blockNumber < before.blockNumber || (log.blockNumber === before.blockNumber && log.index < before.index))
-      .sort((a, b) => (a.blockNumber === b.blockNumber ? b.index - a.index : a.blockNumber < b.blockNumber ? 1 : -1))
+      .filter((log) => !before || logBefore(log, before))
+      .sort(newestLogFirst)
       .slice(0, limit);
+  }
+
+  async chainLogs(chainId: string, limit: number, filter: LogFilter = {}, before?: LogPosition): Promise<EvmTimedLog[]> {
+    const { address, topics } = filter;
+    return this.blocksOf(chainId)
+      .flatMap((block) => block.logs.map((log) => ({ ...log, timestamp: block.header.timestamp })))
+      .filter((log) => !address || log.address === address)
+      .filter((log) => !topics || topics.includes(log.topics[0] ?? ''))
+      .filter((log) => !before || logBefore(log, before))
+      .sort(newestLogFirst)
+      .slice(0, limit);
+  }
+
+  async emittedEvents(chainId: string): Promise<EvmEmittedEvent[]> {
+    const logs = this.blocksOf(chainId).flatMap((block) => block.logs);
+    const pairs = new Map(logs.map(({ address, topics }) => [`${address} ${topics[0]}`, { address, topic0: topics[0] ?? null }]));
+    return [...pairs.values()];
   }
 
   async addressTransactions(

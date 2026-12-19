@@ -85,6 +85,18 @@ describe.skipIf(!url)('PostgresStorage (integration)', () => {
     expect(await storage.addressLogs(chainId, '0xa', 5)).toEqual([]);
   });
 
+  it('lists the logs of all contracts with their time, narrowed by contract and event, and who emitted what', async () => {
+    const timed = (number: bigint) => ({ ...block(number).logs[0]!, timestamp: header(number).timestamp });
+
+    expect(await storage.chainLogs(chainId, 5)).toEqual([timed(2n), timed(1n)]);
+    expect(await storage.chainLogs(chainId, 5, {}, { blockNumber: 2n, index: 0 })).toEqual([timed(1n)]);
+    expect(await storage.chainLogs(chainId, 1, { address: '0xb', topics: ['0x1', '0x9'] })).toEqual([timed(2n)]);
+    expect(await storage.chainLogs(chainId, 5, { address: '0xa' })).toEqual([]);
+    expect(await storage.chainLogs(chainId, 5, { topics: ['0x2'] })).toEqual([]);
+    expect(await storage.chainLogs(chainId, 5, { topics: [] })).toEqual([]);
+    expect(await storage.emittedEvents(chainId)).toEqual([{ address: '0xb', topic0: '0x1' }]);
+  });
+
   it('stores contract creations, direct and by contracts, and finds them by block range', async () => {
     const creation = (address: string, number: bigint, direct: boolean) =>
       ({ chainId, address, blockNumber: number, transactionHash: `0xt${number}`, creator: direct ? '0xa' : '0xb', direct });

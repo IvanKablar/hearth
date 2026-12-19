@@ -4,7 +4,9 @@ import {
   decodeFunctionData,
   getAbiItem,
   parseAbi,
+  toEventSelector,
   type Abi,
+  type AbiEvent,
   type AbiParameter
 } from 'viem';
 
@@ -101,6 +103,15 @@ export function decodeLog(topics: readonly string[], data: string, abi: readonly
     tryEvent(KNOWN_EVENTS, topics, data) ??
     tryEvent(ERC721_TRANSFER, topics, data)
   );
+}
+
+/**
+ * The events of the ABIs and the well-known ones, by their first topic. That topic is a hash of name and types,
+ * so it names an event whoever emits it: a proxy's events stand in the ABI of the contract behind it.
+ */
+export function eventsByTopic(abis: readonly (readonly unknown[])[]): Map<string, AbiEvent> {
+  const items: Abi = [...KNOWN_EVENTS, ...(abis.flat() as Abi)];
+  return new Map(items.flatMap((item) => (item.type === 'event' && !item.anonymous ? [[toEventSelector(item), item] as const] : [])));
 }
 
 /**

@@ -7,6 +7,7 @@ import { streamSSE } from 'hono/streaming';
 import type {
   ChainAdapter,
   EvmCallFrame,
+  EvmLog,
   EvmTransaction,
   EvmVerifiedContract,
   LogPosition,
@@ -15,7 +16,7 @@ import type {
   TransferPosition
 } from '../core/index.ts';
 import { ArgumentError, contractFunctions, decodeResult, encodeCall, findFunction } from '../families/evm/contract-io.ts';
-import { decodeCall, decodeLog, decodeRevert, signatureOf } from '../families/evm/decode.ts';
+import { decodeCall, decodeLog, decodeRevert, eventsByTopic, signatureOf } from '../families/evm/decode.ts';
 import { readStorage } from '../families/evm/storage-layout.ts';
 import { parseArtifact } from '../families/evm/verification.ts';
 import { EvmVerifier } from '../families/evm/verifier.ts';
@@ -319,6 +320,45 @@ export function createApp({ chains, storage, live, labels, password, devToken, d
     const next = logs.length === limit && last ? `${last.blockNumber}-${last.index}` : null;
     const abi = (await storage.verifiedContract(chain.chain.id, address))?.artifact.abi ?? null;
     return c.json(plain({ logs: logs.map((log) => ({ ...log, decoded: decodeLog(log.topics, log.data, abi) })), next }));
+  });
+
+  // The events of all contracts, newest first; `address` and `event` (a name) narrow them. Anvil only. An event the
+  // contract's own ABI does not know is decoded with the other verified ones, e.g. behind a proxy.
+  app.get('/api/chains/:id/events', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    if (!chain.capabilities.chainEvents) return c.json({ error: `${chain.chain.name} does not list the events of all contracts` }, 501);
+    const id = chain.chain.id;
+    const address = c.req.query('address')?.toLowerCase();
+    if (address !== undefined && !ADDRESS.test(address)) return notAnAddress(c, address);
+    const event = c.req.query('event');
+    const limit = limitOf(c, 50);
+
+    const contracts = new Map((await storage.verifiedContracts(id)).map((contract) => [contract.address, contract.artifact]));
+    const known = eventsByTopic([...new Map([...contracts.values()].map((artifact) => [artifact.id, artifact.abi])).values()]);
+    const topics = event === undefined ? undefined : [...known].filter(([, { name }]) => name === event).map(([topic]) => topic);
+    const logs = await storage.chainLogs(id, limit, { address, topics }, logPosition(c.req.query('before')));
+    const last = logs.at(-1);
+
+    // What there is to choose from: every contract that emitted something, with the names of its events.
+    const emitters = new Map<string, Set<string>>();
+    for (const { address: emitter, topic0 } of await storage.emittedEvents(id)) {
+      const names = emitters.get(emitter) ?? new Set();
+      const name = topic0 && known.get(topic0)?.name;
+      if (name) names.add(name);
+      emitters.set(emitter, names);
+    }
+    const named = (log: EvmLog) => {
+      const other = known.get(log.topics[0] ?? '');
+      return decodeLog(log.topics, log.data, contracts.get(log.address)?.abi ?? null) ?? (other ? decodeLog(log.topics, log.data, [other]) : null);
+    };
+    return c.json(
+      plain({
+        logs: logs.map((log) => ({ ...log, decoded: named(log) })),
+        next: logs.length === limit && last ? `${last.blockNumber}-${last.index}` : null,
+        emitters: [...emitters].map(([emitter, names]) => ({ address: emitter, contract: contracts.get(emitter)?.name ?? null, events: [...names].sort() }))
+      })
+    );
   });
 
   app.get('/api/chains/:id/addresses/:address/token-transfers', async (c) => {
@@ -650,7 +690,7 @@ export function createApp({ chains, storage, live, labels, password, devToken, d
     })
   );
 
-  // Server-sent events: `blocks` for new blocks, `reset` when the chain started again.
+  // Server-sent events: `blocks` for new blocks, `reset` when the chain started again, `verified` when contracts got their names.
   app.get('/api/chains/:id/stream', (c) => {
     const chain = chainOf(c);
     if (!chain) return unknownChain(c);

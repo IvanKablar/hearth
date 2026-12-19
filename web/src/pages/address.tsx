@@ -3,7 +3,7 @@ import { getJson, postJson, type AddressDetails, type Chain, type Contract, type
 import { AsOf, ReadFunctions, WriteFunctions } from '../contract-functions.tsx';
 import { DateActionsContext, type DateActions } from '../date-value.tsx';
 import { inputValueOf } from '../dates.ts';
-import { AddressLink, Arguments, BlockLink, ether, LabelsContext, tokenAmount, TokenLink, TxLink, unixOf, Value, Verified } from '../format.tsx';
+import { AddressLink, BlockLink, ether, EventDetails, LabelsContext, tokenAmount, TokenLink, TxLink, unixOf, Value, Verified } from '../format.tsx';
 import { Link } from '../router.tsx';
 import { TransactionTable } from '../transaction-table.tsx';
 import { TransferTable } from '../transfer-table.tsx';
@@ -360,14 +360,7 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
                       <TxLink hash={log.transactionHash} />
                     </td>
                     <td className="wrap">
-                      {log.decoded ? (
-                        <details>
-                          <summary className="mono">{log.decoded.signature}</summary>
-                          <Arguments decoded={log.decoded} />
-                        </details>
-                      ) : (
-                        <span className="mono muted">{log.topics[0] ? `${log.topics[0].slice(0, 10)}…` : 'anonymous'}</span>
-                      )}
+                      <EventDetails log={log} />
                     </td>
                   </tr>
                 ))}

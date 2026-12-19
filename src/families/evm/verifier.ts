@@ -156,17 +156,19 @@ export class EvmVerifier {
     return (await this.storage.verifiedContract(this.adapter.chain.id, address)) ?? this.verify(address);
   }
 
-  /** Tries the contracts created in these new blocks, by transactions or by other contracts. */
-  async verifyCreatedIn(blocks: readonly BlockHeader[]): Promise<void> {
+  /** Tries the contracts created in these new blocks, by transactions or by other contracts; returns how many it verified. */
+  async verifyCreatedIn(blocks: readonly BlockHeader[]): Promise<number> {
     const first = blocks[0];
     const last = blocks.at(-1);
-    if (!first || !last || blocks.every((block) => block.transactionCount === 0)) return;
+    if (!first || !last || blocks.every((block) => block.transactionCount === 0)) return 0;
+    let verified = 0;
     for (const address of await this.storage.createdContracts(this.adapter.chain.id, { from: first.number, to: last.number })) {
-      await this.verify(address);
+      if (await this.verify(address)) verified++;
     }
+    return verified;
   }
 
-  /** Tries every contract created on the chain that is not verified yet, e.g. after new artifacts came in. */
+  /** Tries every contract created on the chain that is not verified yet, e.g. after new artifacts came in; returns how many it verified. */
   async verifyCreatedContracts(): Promise<number> {
     const chainId = this.adapter.chain.id;
     const created = await this.storage.createdContracts(chainId);

@@ -38,6 +38,19 @@ export interface EvmLog {
   readonly data: string;
 }
 
+/** A log with the time of its block. */
+export interface EvmTimedLog extends EvmLog {
+  /** Unix time in seconds. */
+  readonly timestamp: number;
+}
+
+/** An event a contract emitted at least once. */
+export interface EvmEmittedEvent {
+  readonly address: string;
+  /** The first topic, which names the event; null for anonymous ones. */
+  readonly topic0: string | null;
+}
+
 export interface EvmAccount {
   readonly address: string;
   /** In wei. */

@@ -98,6 +98,7 @@ interface Options {
   account?: (address: string) => Promise<EvmAccount>;
   trace?: EvmCallFrame | null;
   traces?: boolean;
+  chainEvents?: boolean;
   call?: (request: CallRequest) => Promise<CallResult>;
   traceCall?: (request: CallRequest) => Promise<EvmCallFrame>;
   callsAtOtherTimes?: boolean;
@@ -108,10 +109,10 @@ interface Options {
   storageAt?: (address: string, slot: bigint) => Promise<string>;
 }
 
-function setup({ account, trace = null, traces = true, call, traceCall, callsAtOtherTimes = true, dev, block: blockOf, devToken, devSnapshots, storageAt }: Options = {}) {
+function setup({ account, trace = null, traces = true, chainEvents = true, call, traceCall, callsAtOtherTimes = true, dev, block: blockOf, devToken, devSnapshots, storageAt }: Options = {}) {
   const adapter: ChainAdapter = {
     chain,
-    capabilities: { ...ANVIL_CAPABILITIES, traces },
+    capabilities: { ...ANVIL_CAPABILITIES, traces, chainEvents },
     headNumber: async () => 0n,
     block: blockOf ?? (async () => null),
     blockData: async () => null,
@@ -230,6 +231,45 @@ describe('API', () => {
 
     expect(body['account']).toBeNull();
     expect(body['transactions']).toHaveLength(1);
+  });
+
+  it('lists the events of all contracts, newest first, named by any verified ABI and narrowed by contract and event', async () => {
+    const PROXY = `0x${'d'.repeat(40)}`;
+    const OPENED = parseAbi(['event Opened(uint256 id)']);
+    const opened = { topics: encodeEventTopics({ abi: OPENED, eventName: 'Opened' }) as string[], data: encodeAbiParameters([{ type: 'uint256' }], [9n]) };
+    const env = setup();
+    // Block 1: a token transfer. Block 2: a proxy emits an event only the token's ABI knows. Block 3: an unknown event.
+    const second = tokenBlock(2n);
+    await env.storage.saveBlocks(chain.id, [block(0n), tokenBlock(1n), { ...second, logs: [{ ...second.logs[0]!, ...opened, address: PROXY }], tokenTransfers: [] }, block(3n)]);
+    const artifact = parseArtifact({ ...TOKEN_ARTIFACT, abi: [...TOKEN_ABI, ...OPENED] }, 'Token')!;
+    await new EvmVerifier(env.adapter, env.storage).verify(TOKEN, [artifact]);
+    const events = async (query: string) => (await env.get(`/api/chains/anvil-local/events${query}`)).body;
+    const numbers = async (query: string) => ((await events(query))['logs'] as { blockNumber: string }[]).map((log) => Number(log.blockNumber));
+
+    expect(await events('')).toMatchObject({
+      logs: [
+        { address: BOB, decoded: null, timestamp: 1700000003 },
+        { address: PROXY, decoded: { name: 'Opened', args: [{ name: 'id', value: '9' }] } },
+        { address: TOKEN, decoded: { name: 'Transfer' } }
+      ],
+      next: null
+    });
+    expect((await events(''))['emitters']).toEqual([
+      { address: TOKEN, contract: 'Token', events: ['Transfer'] },
+      { address: PROXY, contract: null, events: ['Opened'] },
+      { address: BOB, contract: null, events: [] }
+    ]);
+    expect(await numbers(`?address=${TOKEN}`)).toEqual([1]);
+    expect(await numbers('?event=Opened')).toEqual([2]);
+    expect(await numbers(`?event=Opened&address=${TOKEN}`)).toEqual([]);
+    expect(await numbers('?event=Nothing')).toEqual([]);
+    expect(await numbers('?limit=2')).toEqual([3, 2]);
+    expect(await numbers('?limit=2&before=2-0')).toEqual([1]);
+    expect((await env.get('/api/chains/anvil-local/events?address=0x1')).status).toBe(400);
+  });
+
+  it('lists the events of all contracts only on chains meant for it', async () => {
+    expect((await setup({ chainEvents: false }).get('/api/chains/anvil-local/events')).status).toBe(501);
   });
 
   it('pages the logs an address emitted, newest first', async () => {

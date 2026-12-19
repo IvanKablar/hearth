@@ -1,15 +1,20 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 
-/** The current path; follows links, back and forward. */
-export function usePath(): string {
-  const [path, setPath] = useState(window.location.pathname);
+/** A part of the current address; follows links, back and forward. */
+function useLocation(part: 'pathname' | 'search'): string {
+  const [value, setValue] = useState(window.location[part]);
   useEffect(() => {
-    const update = () => setPath(window.location.pathname);
+    const update = () => setValue(window.location[part]);
     window.addEventListener('popstate', update);
     return () => window.removeEventListener('popstate', update);
-  }, []);
-  return path;
+  }, [part]);
+  return value;
 }
+
+export const usePath = () => useLocation('pathname');
+
+/** What follows the `?`, e.g. the filter of a page. */
+export const useQuery = () => new URLSearchParams(useLocation('search'));
 
 export function navigate(path: string): void {
   window.history.pushState(null, '', path);

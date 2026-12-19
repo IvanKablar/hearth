@@ -10,8 +10,10 @@ import type {
   EvmArtifact,
   EvmCallFrame,
   EvmContractCreation,
+  EvmEmittedEvent,
   EvmFunctionGas,
   EvmLog,
+  EvmTimedLog,
   EvmTokenBalance,
   EvmTokenHolder,
   EvmTokenInfo,
@@ -39,6 +41,11 @@ export interface ChainCapabilities {
    * public chains only nodes with a trace API answer it, which costs, so it stays off there by default.
    */
   readonly blockTraces: boolean;
+  /**
+   * The events of all contracts on one live page. Anvil only: on a real chain far too many arrive
+   * to be read, and finding out which contracts emitted what would search all its logs.
+   */
+  readonly chainEvents: boolean;
   /** Finality levels the chain reports, e.g. `finalized`; empty when it has none. */
   readonly finality: readonly string[];
   /** Blocks can be replaced by a reorg. */
@@ -198,6 +205,14 @@ export interface LogPosition {
   readonly index: number;
 }
 
+/** Which logs of a chain are wanted; all of them when left out. */
+export interface LogFilter {
+  /** The contract that emitted them. */
+  readonly address?: string;
+  /** The events, by first topic; an empty list finds nothing. */
+  readonly topics?: readonly string[];
+}
+
 /** Where a token transfer sits in the chain. A page of transfers continues before such a position. */
 export interface TransferPosition {
   readonly blockNumber: bigint;
@@ -225,6 +240,10 @@ export interface Storage {
   transactionLogs(chainId: string, hash: string): Promise<EvmLog[]>;
   /** The logs the address emitted, newest first; with `before`, the page continues after the previous one. */
   addressLogs(chainId: string, address: string, limit: number, before?: LogPosition): Promise<EvmLog[]>;
+  /** The logs of all contracts, newest first; with `before`, the page continues after the previous one. */
+  chainLogs(chainId: string, limit: number, filter?: LogFilter, before?: LogPosition): Promise<EvmTimedLog[]>;
+  /** Which contract emitted which events. Searches all logs of the chain; only for `capabilities.chainEvents`. */
+  emittedEvents(chainId: string): Promise<EvmEmittedEvent[]>;
   /**
    * Transactions sent by, sent to or creating the address (directly or through a contract), newest first.
    * With `before`, the page continues after the last transaction of the previous page.
@@ -274,4 +293,6 @@ export interface Storage {
 /** What the indexer reports, e.g. to the live updates. */
 export type ChainEvent =
   | { readonly type: 'blocks'; readonly chainId: string; readonly blocks: readonly BlockHeader[] }
-  | { readonly type: 'reset'; readonly chainId: string };
+  | { readonly type: 'reset'; readonly chainId: string }
+  /** Contracts were verified, so what they did can now be named. */
+  | { readonly type: 'verified'; readonly chainId: string };

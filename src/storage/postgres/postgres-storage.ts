@@ -7,13 +7,16 @@ import type {
   CodeRange,
   EvmArtifact,
   EvmContractCreation,
+  EvmEmittedEvent,
   EvmFunctionGas,
   EvmLog,
+  EvmTimedLog,
   EvmTokenBalance,
   EvmTokenHolder,
   EvmTokenTransfer,
   EvmTransaction,
   EvmVerifiedContract,
+  LogFilter,
   LogPosition,
   Storage,
   StorageLayout,
@@ -485,6 +488,24 @@ export class PostgresStorage implements Storage {
       SELECT * FROM logs WHERE chain_id = ${chainId} AND address = ${address} ${after}
       ORDER BY block_number DESC, log_index DESC LIMIT ${limit}`;
     return rows.map(toLog);
+  }
+
+  async chainLogs(chainId: string, limit: number, filter: LogFilter = {}, before?: LogPosition): Promise<EvmTimedLog[]> {
+    const { sql } = this;
+    const { address, topics } = filter;
+    if (topics?.length === 0) return [];
+    const rows = await sql<(LogRow & { timestamp: bigint })[]>`
+      SELECT l.*, b.timestamp FROM logs l JOIN blocks b ON b.chain_id = l.chain_id AND b.number = l.block_number
+      WHERE l.chain_id = ${chainId}
+        ${address ? sql`AND l.address = ${address}` : sql``}
+        ${topics ? sql`AND l.topic0 IN ${sql(topics as string[])}` : sql``}
+        ${before ? sql`AND (l.block_number, l.log_index) < (${before.blockNumber}, ${before.index})` : sql``}
+      ORDER BY l.block_number DESC, l.log_index DESC LIMIT ${limit}`;
+    return rows.map((row) => ({ ...toLog(row), timestamp: Number(row.timestamp) }));
+  }
+
+  async emittedEvents(chainId: string): Promise<EvmEmittedEvent[]> {
+    return [...(await this.sql<EvmEmittedEvent[]>`SELECT DISTINCT address, topic0 FROM logs WHERE chain_id = ${chainId}`)];
   }
 
   async addressTransactions(

@@ -10,6 +10,7 @@ export const ANVIL_CAPABILITIES: ChainCapabilities = {
   devControls: true,
   traces: true,
   blockTraces: true,
+  chainEvents: true,
   finality: [],
   reorgs: false,
   resets: true

@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 import { formatEther, formatGwei, formatUnits } from 'viem';
-import type { Decoded, TokenInfo, TokenTransfer, Transaction } from './api.ts';
+import type { Decoded, Log, TokenInfo, TokenTransfer, Transaction } from './api.ts';
 import { DateValue } from './date-value.tsx';
 import { namesDate, secondsOf } from './dates.ts';
 import { Link } from './router.tsx';
@@ -108,6 +108,17 @@ export function Arguments({ decoded }: { decoded: Decoded }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** An event by its signature, with its arguments to unfold; by its first topic when no ABI explains it. */
+export function EventDetails({ log }: { log: Log }) {
+  if (!log.decoded) return <span className="mono muted">{log.topics[0] ? `${log.topics[0].slice(0, 10)}…` : 'anonymous'}</span>;
+  return (
+    <details>
+      <summary className="mono">{log.decoded.signature}</summary>
+      <Arguments decoded={log.decoded} />
+    </details>
   );
 }
 

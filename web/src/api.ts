@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 export interface Chain {
   id: string;
   name: string;
-  capabilities: { devControls: boolean; traces: boolean; blockTraces: boolean; finality: string[]; reorgs: boolean; resets: boolean };
+  capabilities: { devControls: boolean; traces: boolean; blockTraces: boolean; chainEvents: boolean; finality: string[]; reorgs: boolean; resets: boolean };
 }
 
 /** The dev chain now, and the waypoints to go back to (the chain right before each time jump). */
@@ -149,6 +149,13 @@ export interface StorageView {
 export interface LogPage {
   logs: Log[];
   next: string | null;
+}
+
+/** A page of the events of all contracts, and every contract that emitted events so far with their names. */
+export interface ChainEventPage {
+  logs: (Log & { timestamp: number })[];
+  next: string | null;
+  emitters: { address: string; contract: string | null; events: string[] }[];
 }
 
 export interface Account {
