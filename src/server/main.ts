@@ -1,10 +1,12 @@
 import { existsSync } from 'node:fs';
+import { createServer } from 'node:https';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { AnvilAdapter } from '../families/evm/adapters/anvil/anvil-adapter.ts';
 import { ArtifactDirectories, EvmVerifier } from '../families/evm/verifier.ts';
 import { Indexer } from '../indexer/indexer.ts';
 import { PostgresStorage } from '../storage/postgres/postgres-storage.ts';
+import { accessFrom, PASSWORD_FILE } from './access.ts';
 import { createApp } from './app.ts';
 import { DEV_TOKEN_FILE, devTokenFrom } from './dev-token.ts';
 import { LabelFiles } from './labels.ts';
@@ -12,8 +14,7 @@ import { LiveHub } from './live.ts';
 
 // Wiring of the modules. Configuration comes from the environment.
 const port = Number(process.env['HEARTH_PORT'] ?? 7777);
-// Reading needs no login, so other machines only reach Hearth when this is set, e.g. to 0.0.0.0.
-const host = process.env['HEARTH_HOST'] ?? '127.0.0.1';
+const { host, password, tls, unencrypted } = await accessFrom(process.env, PASSWORD_FILE);
 const anvilRpc = process.env['HEARTH_ANVIL_RPC'] ?? 'http://127.0.0.1:8545';
 const databaseUrl = process.env['HEARTH_DATABASE_URL'] ?? 'postgres://hearth:hearth@127.0.0.1:55432/hearth';
 // Comma-separated artifact directories of Foundry (`out`) or Hardhat (`artifacts`) projects.
@@ -64,7 +65,7 @@ if (labelPaths.length > 0) console.log(`Labels: ${names} names from ${labelPaths
 const devToken = await devTokenFrom(process.env['HEARTH_DEV_TOKEN'], DEV_TOKEN_FILE);
 // `off` on nodes whose memory is tight: Anvil keeps every saved state in memory.
 const devSnapshots = process.env['HEARTH_DEV_SNAPSHOTS'] !== 'off';
-const app = createApp({ chains: [anvil], storage, live, labels: () => labelFiles.current(), devToken, devSnapshots });
+const app = createApp({ chains: [anvil], storage, live, labels: () => labelFiles.current(), password, devToken, devSnapshots });
 // The log names the file, not the token: logs may be read by more people than the controls are meant for.
 console.log(
   process.env['HEARTH_DEV_TOKEN']
@@ -79,8 +80,10 @@ if (existsSync('web/dist')) {
   app.get('/*', serveStatic({ path: 'web/dist/index.html' }));
 }
 
-serve({ fetch: app.fetch, hostname: host, port }, (info) => {
-  console.log(`Hearth listens on http://${host}:${info.port}, indexing ${anvilRpc}`);
+const https = tls ? { createServer, serverOptions: tls } : {};
+serve({ fetch: app.fetch, hostname: host, port, ...https }, (info) => {
+  console.log(`Hearth listens on ${tls ? 'https' : 'http'}://${host}:${info.port}, indexing ${anvilRpc}`);
+  if (unencrypted) console.warn('Password and dev token travel unencrypted: set HEARTH_TLS_CERT and HEARTH_TLS_KEY for HTTPS');
   indexer.start();
   // Contracts stored before the artifacts came in.
   verifyLater(async () => {

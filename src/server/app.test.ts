@@ -145,6 +145,24 @@ describe('API', () => {
     expect(await setup().get('/api/health')).toEqual({ status: 200, body: { status: 'ok' } });
   });
 
+  it('asks for the password on every path when one is set', async () => {
+    const app = createApp({ chains: [setup().adapter], storage: new MemoryStorage(), live: new LiveHub(), password: 'open sésame:1', devToken: 'dev' });
+    app.get('/', (c) => c.text('the page'));
+    const request = (path: string, credentials?: string, init: RequestInit = {}) =>
+      app.request(path, { ...init, headers: credentials ? { authorization: `Basic ${Buffer.from(credentials).toString('base64')}` } : {} });
+
+    for (const path of ['/', '/api/health', '/api/chains/anvil-local/blocks', '/api/chains/anvil-local/stream']) {
+      const refused = await request(path);
+      expect([path, refused.status]).toEqual([path, 401]);
+      expect(refused.headers.get('www-authenticate')).toBe('Basic realm="Hearth"');
+      expect((await request(path, 'mallory:wrong')).status).toBe(401);
+    }
+    expect(await (await request('/', 'anyone:open sésame:1')).text()).toBe('the page');
+    expect((await request('/api/health', ':open sésame:1')).status).toBe(200);
+    // The password lets people read; changing the chain still takes the dev token.
+    expect((await request('/api/chains/anvil-local/dev/mine', 'anyone:open sésame:1', { method: 'POST' })).status).not.toBe(200);
+  });
+
   it('serves the names for addresses, or none when nothing names them', async () => {
     const named = createApp({ chains: [setup().adapter], storage: new MemoryStorage(), live: new LiveHub(), labels: async () => ({ [ALICE]: 'Owner' }) });
 

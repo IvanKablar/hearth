@@ -29,13 +29,23 @@ npm run lint
 npm test             # unit tests and an integration test with its own anvil (needs the anvil binary)
 ```
 
-Environment of the server: `HEARTH_PORT` (7777), `HEARTH_HOST` (127.0.0.1; e.g. `0.0.0.0` to let other machines in,
-reading then needs no login), `HEARTH_ANVIL_RPC` (http://127.0.0.1:8545),
+Environment of the server: `HEARTH_PORT` (7777), `HEARTH_HOST` (127.0.0.1; see "Access from other
+machines"), `HEARTH_ANVIL_RPC` (http://127.0.0.1:8545),
 `HEARTH_DATABASE_URL` (postgres://hearth:hearth@127.0.0.1:55432/hearth), `HEARTH_ARTIFACTS` (comma-separated
 artifact directories of Foundry or Hardhat projects, e.g. `../my-project/out,../other/artifacts`; empty by default).
 The Postgres storage test runs when `HEARTH_TEST_DATABASE_URL` is set; point it at a database of its own
 (e.g. `…/hearth_test`), because a new schema version drops the tables a running Hearth reads. The contract test builds
 `test/fixtures/contracts` with `forge build --offline` and is skipped without forge.
+
+### Access from other machines
+
+By default only this machine reaches Hearth and no login is needed. `HEARTH_HOST=0.0.0.0` lets other machines in. Hearth
+then starts only with a password: in `~/.hearth/password` (create it with mode 0600) or `HEARTH_PASSWORD`. The browser
+asks for it once (HTTP Basic Auth, any user name) and sends it along for page, API and live updates; a new password needs
+a restart. Changing the chain still takes the dev token on top.
+
+`HEARTH_TLS_CERT` and `HEARTH_TLS_KEY` (PEM files; the certificate with its chain) switch the port to HTTPS. Without them
+password and token travel unencrypted, and the log says so. A renewed certificate needs a restart.
 
 ## What runs today
 

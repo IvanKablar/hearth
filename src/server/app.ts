@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import type { DevControls } from '../core/index.ts';
 import { toFunctionSelector, type Abi, type AbiFunction } from 'viem';
+import { basicAuth } from 'hono/basic-auth';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import type {
@@ -27,6 +28,8 @@ export interface AppDeps {
   readonly live: LiveHub;
   /** Names for addresses of a chain, e.g. from a deployment's output; none when left out. */
   readonly labels?: (chainId: string) => Promise<Readonly<Record<string, string>>>;
+  /** Asked by the browser for page, API and live updates (HTTP Basic Auth, any user name); nothing is asked when left out. */
+  readonly password?: string | null;
   /** Token for the dev controls (header `x-hearth-dev-token`); without one they only read. */
   readonly devToken?: string;
   /** Whether a time jump saves the chain's state first, to go back to; on unless set to false. */
@@ -102,8 +105,11 @@ function addressesIn(frame: EvmCallFrame): string[] {
 }
 
 /** The HTTP API. Page, API and live updates share one port. */
-export function createApp({ chains, storage, live, labels, devToken, devSnapshots = true }: AppDeps): Hono {
+export function createApp({ chains, storage, live, labels, password, devToken, devSnapshots = true }: AppDeps): Hono {
   const app = new Hono();
+  // First of all, so that it covers everything added later, the page's files included.
+  if (password) app.use(basicAuth({ realm: 'Hearth', verifyUser: (_name, given) => tokenMatches(password, given) }));
+
   const verifiers = new Map(chains.map((chain) => [chain.chain.id, new EvmVerifier(chain, storage)]));
   const chainOf = (c: Context) => chains.find((adapter) => adapter.chain.id === c.req.param('id'));
   const unknownChain = (c: Context) => c.json({ error: `Unknown chain ${c.req.param('id')}` }, 404);
