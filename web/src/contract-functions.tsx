@@ -5,7 +5,7 @@ import { Arguments, time, TxLink } from './format.tsx';
 import { Frame, RevertReason } from './trace.tsx';
 
 /** What a function call ended with: values, or an error with the decoded revert when there is one. */
-export type CallOutcome = { kind: 'values'; values: Decoded['args'] } | { kind: 'failed'; message: string; revert: Decoded | null } | { kind: 'note'; content: ReactNode };
+export type CallOutcome = { kind: 'values'; name: string; values: Decoded['args'] } | { kind: 'failed'; message: string; revert: Decoded | null } | { kind: 'note'; content: ReactNode };
 
 export function outcomeOf(error: unknown): CallOutcome {
   if (error instanceof ApiError) return { kind: 'failed', message: error.message, revert: (error.body['revert'] as Decoded | null) ?? null };
@@ -17,7 +17,7 @@ export function Outcome({ outcome }: { outcome: CallOutcome }) {
   if (outcome.kind === 'values') {
     return (
       <div className="outcome">
-        <Arguments decoded={{ name: '', signature: '', args: outcome.values }} />
+        <Arguments decoded={{ name: outcome.name, signature: '', args: outcome.values }} />
       </div>
     );
   }
@@ -161,7 +161,7 @@ export function ReadFunctions({ chain, address, functions, at }: { chain: Chain;
   const read = async (fn: ContractFunction, args: string[]): Promise<CallOutcome> => {
     const body = { signature: fn.signature, args, ...(at === null ? {} : { timestamp: at }) };
     const { outputs } = await postJson<ReadResult>(`/api/chains/${chain.id}/addresses/${address}/read`, JSON.stringify(body));
-    return { kind: 'values', values: outputs };
+    return { kind: 'values', name: fn.name, values: outputs };
   };
   useEffect(() => setAll(null), [at]);
   const withoutInputs = functions.filter((fn) => fn.inputs.length === 0);

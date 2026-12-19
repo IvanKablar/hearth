@@ -1,11 +1,13 @@
 import { createContext, useContext } from 'react';
 import { formatEther, formatGwei, formatUnits } from 'viem';
 import type { Decoded, TokenInfo, TokenTransfer, Transaction } from './api.ts';
+import { DateValue } from './date-value.tsx';
+import { namesDate, secondsOf } from './dates.ts';
 import { Link } from './router.tsx';
 
 export const shortHash = (hash: string) => `${hash.slice(0, 10)}…${hash.slice(-6)}`;
 
-export const time = (seconds: number) => new Date(seconds * 1000).toLocaleString();
+export { time } from './time.ts';
 
 /** A `datetime-local` value as unix seconds; null when empty. */
 export const unixOf = (value: string) => (value ? Math.floor(new Date(value).getTime() / 1000) : null);
@@ -31,11 +33,60 @@ export function tokenAmount(transfer: Pick<TokenTransfer, 'standard' | 'value' |
 
 export const ADDRESS = /^0x[0-9a-f]{40}$/;
 
-/** A decoded argument: addresses as links, lists and structs as JSON. */
-export function Value({ value }: { value: unknown }) {
+/** Longer lists stay JSON, which scrolls. */
+const MAX_LISTED = 50;
+
+const isStruct = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Members of a struct come without their type; whole numbers are enough for the name and the range to tell a date. */
+const typeOfMember = (value: unknown) => (Array.isArray(value) ? 'uint256[]' : typeof value === 'string' && /^\d+$/.test(value) ? 'uint256' : '');
+
+/** A decoded argument: addresses as links, dates (told by name and type) with their date, structs by member, lists as JSON. */
+export function Value({ value, name = '', type = '' }: { value: unknown; name?: string; type?: string }) {
+  if (namesDate(name, type)) {
+    if (typeof value === 'string') return <DateValue value={value} />;
+    if (Array.isArray(value) && value.length > 0 && value.length <= MAX_LISTED && value.every((item) => secondsOf(item) !== null)) {
+      return (
+        <ol className="dates" start={0}>
+          {value.map((item, i) => (
+            <li key={i}>
+              <DateValue value={String(item)} />
+            </li>
+          ))}
+        </ol>
+      );
+    }
+  }
   if (typeof value === 'string' && ADDRESS.test(value)) return <AddressLink address={value} />;
   if (typeof value === 'string' || typeof value === 'number') return <span className="mono">{value}</span>;
   if (typeof value === 'boolean') return <span className="mono">{String(value)}</span>;
+  if (isStruct(value)) {
+    return (
+      <table className="args">
+        <tbody>
+          {Object.entries(value).map(([member, inner]) => (
+            <tr key={member}>
+              <td className="mono">{member}</td>
+              <td>
+                <Value value={inner} name={member} type={typeOfMember(inner)} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+  if (Array.isArray(value) && value.length > 0 && value.length <= MAX_LISTED && value.every(isStruct)) {
+    return (
+      <ol className="structs" start={0}>
+        {value.map((item, i) => (
+          <li key={i}>
+            <Value value={item} />
+          </li>
+        ))}
+      </ol>
+    );
+  }
   return <pre className="data">{JSON.stringify(value, null, 2)}</pre>;
 }
 
@@ -50,7 +101,8 @@ export function Arguments({ decoded }: { decoded: Decoded }) {
             <td className="mono">{arg.name}</td>
             <td className="mono muted">{arg.type}</td>
             <td>
-              <Value value={arg.value} />
+              {/* An output without a name is what the function is called after. */}
+              <Value value={arg.value} name={/^out\d+$/.test(arg.name) ? decoded.name : arg.name} type={arg.type} />
             </td>
           </tr>
         ))}

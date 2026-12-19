@@ -487,6 +487,39 @@ table.args td {
   align-items: center;
 }
 
+.date {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.8rem;
+  align-items: baseline;
+}
+
+.date strong {
+  font-weight: 600;
+}
+
+.dates,
+.structs {
+  margin: 0;
+  padding-left: 1.4rem;
+}
+
+button.link {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ember);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.confirm {
+  padding: 0.3rem 0.6rem;
+  border-radius: 6px;
+  background: var(--ember-soft);
+}
+
 .test-run {
   padding: 0.5rem 0.8rem;
   border-left: 3px solid var(--bad);

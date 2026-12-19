@@ -148,6 +148,11 @@ token. Nodes take the time as a block override of `eth_call` and `debug_traceCal
 really uses it and refuses otherwise. Limits: one call against today's state (what would have to happen until then is
 missing), the block number stays the latest one, and rules outside the chain are not seen.
 
+Contracts keep dates as unix seconds. A whole number between 2001 and 2100 whose name says it is a date (`unlockTime`,
+`releaseDate`, `deadline`, …) is therefore shown with its date, lists of them included. On the page of an address such a
+date can be taken over into the date field, and on a dev chain the clock can be moved there (dev token; the page first
+says from when to when). Structs are shown member by member, so their dates are found too.
+
 ### Control panel (dev chains)
 
 On a chain with dev controls (Anvil) the control panel moves the clock and changes the chain:

@@ -1,6 +1,8 @@
-import { Fragment, useContext, useEffect, useState, type ChangeEvent } from 'react';
+import { Fragment, useContext, useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type FunctionGas, type LogPage, type StorageVariable, type StorageView, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
 import { AsOf, ReadFunctions, WriteFunctions } from '../contract-functions.tsx';
+import { DateActionsContext, type DateActions } from '../date-value.tsx';
+import { inputValueOf } from '../dates.ts';
 import { AddressLink, Arguments, BlockLink, ether, LabelsContext, tokenAmount, TokenLink, TxLink, unixOf, Value, Verified } from '../format.tsx';
 import { Link } from '../router.tsx';
 import { TransactionTable } from '../transaction-table.tsx';
@@ -55,7 +57,7 @@ function StorageRows({ variables, depth = 0 }: { variables: StorageVariable[]; d
             </td>
             <td className="mono muted">{variable.type}</td>
             <td className="wrap">
-              {variable.value !== null && <Value value={typeof variable.value === 'boolean' ? variable.value : String(variable.value)} />}
+              {variable.value !== null && <Value value={typeof variable.value === 'boolean' ? variable.value : String(variable.value)} name={variable.label} type={variable.type} />}
               {variable.note && <span className="muted"> {variable.note}</span>}
             </td>
             <td className="num muted">
@@ -151,12 +153,24 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
       .catch((e: unknown) => setError(messageOf(e)));
   };
 
+  const dateActions = useMemo<DateActions>(
+    () => ({
+      chain: chain.capabilities.devControls ? chain : null,
+      use: (seconds) => {
+        setAsOf(inputValueOf(seconds));
+        // Once the new date is on the page: where the test runs are.
+        requestAnimationFrame(() => document.getElementById('write-contract')?.scrollIntoView({ behavior: 'smooth' }));
+      }
+    }),
+    [chain]
+  );
+
   if (error) return <p className="error">{error}</p>;
   if (!details) return <p className="muted">Loading address…</p>;
   const { account, contract } = details;
 
   return (
-    <>
+    <DateActionsContext.Provider value={dateActions}>
       <h2>
         {contract ? contract.name : account?.isContract ? 'Contract' : 'Address'}{' '}
         {details.tokenStandard && <span className="tag">{details.tokenStandard}</span>}
@@ -276,7 +290,7 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
 
       {functions && chain.capabilities.devControls && (
         <section>
-          <h3>Write contract</h3>
+          <h3 id="write-contract">Write contract</h3>
           <AsOf value={asOf} onChange={setAsOf} />
           <WriteFunctions chain={chain} address={details.address} functions={functions.writes} at={unixOf(asOf)} />
         </section>
@@ -414,6 +428,6 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
           )}
         </section>
       )}
-    </>
+    </DateActionsContext.Provider>
   );
 }
