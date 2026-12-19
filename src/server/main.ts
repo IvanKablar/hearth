@@ -12,6 +12,8 @@ import { LiveHub } from './live.ts';
 
 // Wiring of the modules. Configuration comes from the environment.
 const port = Number(process.env['HEARTH_PORT'] ?? 7777);
+// Reading needs no login, so other machines only reach Hearth when this is set, e.g. to 0.0.0.0.
+const host = process.env['HEARTH_HOST'] ?? '127.0.0.1';
 const anvilRpc = process.env['HEARTH_ANVIL_RPC'] ?? 'http://127.0.0.1:8545';
 const databaseUrl = process.env['HEARTH_DATABASE_URL'] ?? 'postgres://hearth:hearth@127.0.0.1:55432/hearth';
 // Comma-separated artifact directories of Foundry (`out`) or Hardhat (`artifacts`) projects.
@@ -75,8 +77,8 @@ if (existsSync('web/dist')) {
   app.get('/*', serveStatic({ path: 'web/dist/index.html' }));
 }
 
-serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, (info) => {
-  console.log(`Hearth listens on http://127.0.0.1:${info.port}, indexing ${anvilRpc}`);
+serve({ fetch: app.fetch, hostname: host, port }, (info) => {
+  console.log(`Hearth listens on http://${host}:${info.port}, indexing ${anvilRpc}`);
   indexer.start();
   // Contracts stored before the artifacts came in.
   verifyLater(async () => {

@@ -29,7 +29,8 @@ npm run lint
 npm test             # unit tests and an integration test with its own anvil (needs the anvil binary)
 ```
 
-Environment of the server: `HEARTH_PORT` (7777), `HEARTH_ANVIL_RPC` (http://127.0.0.1:8545),
+Environment of the server: `HEARTH_PORT` (7777), `HEARTH_HOST` (127.0.0.1; e.g. `0.0.0.0` to let other machines in,
+reading then needs no login), `HEARTH_ANVIL_RPC` (http://127.0.0.1:8545),
 `HEARTH_DATABASE_URL` (postgres://hearth:hearth@127.0.0.1:55432/hearth), `HEARTH_ARTIFACTS` (comma-separated
 artifact directories of Foundry or Hardhat projects, e.g. `../my-project/out,../other/artifacts`; empty by default).
 The Postgres storage test runs when `HEARTH_TEST_DATABASE_URL` is set; point it at a database of its own
@@ -145,7 +146,7 @@ Changing needs a token, which the page sends in the `x-hearth-dev-token` header 
 cannot send requests to the panel without the browser asking first). Hearth creates one at random in
 `~/.hearth/dev-token` at the first start, readable by its user only, and keeps it; `HEARTH_DEV_TOKEN` overrides it. The log
 names the file, not the token. Enter it once per browser in the panel, or open `/dev#token=<token>` (the part after `#`
-stays in the browser and is never sent). Hearth listens on 127.0.0.1 only.
+stays in the browser and is never sent).
 
 ### Write contract (dev chains)
 
