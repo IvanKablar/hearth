@@ -29,6 +29,8 @@ export interface AppDeps {
   readonly labels?: (chainId: string) => Promise<Readonly<Record<string, string>>>;
   /** Token for the dev controls (header `x-hearth-dev-token`); without one they only read. */
   readonly devToken?: string;
+  /** Whether a time jump saves the chain's state first, to go back to; on unless set to false. */
+  readonly devSnapshots?: boolean;
 }
 
 const ADDRESS = /^0x[0-9a-f]{40}$/;
@@ -40,6 +42,9 @@ const MAX_CALL_BYTES = 256 * 1024;
 
 /** Artifacts are a few hundred kilobytes; ten megabytes leave room for large contracts. */
 const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
+
+/** Blocks mined per request. Anvil keeps the state of recent blocks in memory; thousands at once can exhaust it. */
+const MAX_MINED_BLOCKS = 20;
 
 /** JSON has no bigint; numbers such as block numbers and wei amounts travel as decimal strings. */
 function plain(data: unknown): unknown {
@@ -97,7 +102,7 @@ function addressesIn(frame: EvmCallFrame): string[] {
 }
 
 /** The HTTP API. Page, API and live updates share one port. */
-export function createApp({ chains, storage, live, labels, devToken }: AppDeps): Hono {
+export function createApp({ chains, storage, live, labels, devToken, devSnapshots = true }: AppDeps): Hono {
   const app = new Hono();
   const verifiers = new Map(chains.map((chain) => [chain.chain.id, new EvmVerifier(chain, storage)]));
   const chainOf = (c: Context) => chains.find((adapter) => adapter.chain.id === c.req.param('id'));
@@ -109,7 +114,7 @@ export function createApp({ chains, storage, live, labels, devToken }: AppDeps):
     chains.flatMap((adapter) => {
       const { dev } = adapter;
       if (!dev) return [];
-      return [[adapter.chain.id, new TimeTravel(dev, async (number) => (await adapter.block(number))?.hash ?? null)] as const];
+      return [[adapter.chain.id, new TimeTravel(dev, async (number) => (await adapter.block(number))?.hash ?? null, devSnapshots)] as const];
     })
   );
 
@@ -523,12 +528,15 @@ export function createApp({ chains, storage, live, labels, devToken }: AppDeps):
   // The dev chain now: its latest block and time, the waypoints to go back to, and whether changing is enabled.
   app.get(
     '/api/chains/:id/dev',
-    devRoute(false, async (c, dev, travel) => c.json(plain({ enabled: Boolean(devToken), latest: await dev.latest(), waypoints: await travel.waypoints() })))
+    devRoute(false, async (c, dev, travel) => 
+      c.json(plain({ enabled: Boolean(devToken), snapshots: travel.snapshots, latest: await dev.latest(), waypoints: await travel.waypoints() }))
+    )
   );
 
   app.get('/api/chains/:id/dev/accounts', devRoute(false, async (c, dev) => c.json({ accounts: await dev.accounts() })));
 
-  // Time travel: `to` a unix time or `by` seconds from the latest block, forwards or backwards; saves a waypoint first.
+  // Time travel: `to` a unix time or `by` seconds from the latest block, forwards or backwards; saves a waypoint first
+  // unless snapshots are off.
   app.post(
     '/api/chains/:id/dev/time',
     devRoute(true, async (c, dev, travel) => {
@@ -556,7 +564,7 @@ export function createApp({ chains, storage, live, labels, devToken }: AppDeps):
     '/api/chains/:id/dev/mine',
     devRoute(true, async (c, dev) => {
       const blocks = wholeNumber(((await jsonBody(c)) as { blocks?: unknown } | undefined)?.blocks ?? 1);
-      if (blocks === null || blocks < 1 || blocks > 1000) return c.json({ error: 'Expected 1 to 1000 blocks' }, 400);
+      if (blocks === null || blocks < 1 || blocks > MAX_MINED_BLOCKS) return c.json({ error: `Expected 1 to ${MAX_MINED_BLOCKS} blocks` }, 400);
       await dev.mine(blocks);
       return c.json(plain({ latest: await dev.latest() }));
     })

@@ -164,46 +164,48 @@ export function DevPage({ chain }: { chain: Chain }) {
         </div>
       </section>
 
-      <section>
-        <h3>State before a jump</h3>
-        <p className="muted narrow">
-          Before every jump Hearth saves the whole chain. Going back restores state, blocks and time as they were and
-          drops everything that happened after, later waypoints included. Hearth then reads the chain again; backends
-          that remember events should be restarted.
-        </p>
-        {waypoints.length === 0 ? (
-          <p className="muted">No jumps yet.</p>
-        ) : (
-          <div className="scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Before the jump to</th>
-                  <th>Chain time then</th>
-                  <th>Block</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {waypoints.map((point) => (
-                  <tr key={point.id}>
-                    <td className="num">{time(point.target)}</td>
-                    <td className="num">{time(point.timestamp)}</td>
-                    <td>
-                      <BlockLink number={point.block} />
-                    </td>
-                    <td className="right">
-                      <button type="button" className="quiet" disabled={busy} onClick={() => void act('Back to the state before that jump.', '/back', { id: point.id })}>
-                        Go back to this state
-                      </button>
-                    </td>
+      {state.snapshots && (
+        <section>
+          <h3>State before a jump</h3>
+          <p className="muted narrow">
+            Before every jump Hearth saves the whole chain. Going back restores state, blocks and time as they were and
+            drops everything that happened after, later waypoints included. Hearth then reads the chain again; backends
+            that remember events should be restarted.
+          </p>
+          {waypoints.length === 0 ? (
+            <p className="muted">No jumps yet.</p>
+          ) : (
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Before the jump to</th>
+                    <th>Chain time then</th>
+                    <th>Block</th>
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                </thead>
+                <tbody>
+                  {waypoints.map((point) => (
+                    <tr key={point.id}>
+                      <td className="num">{time(point.target)}</td>
+                      <td className="num">{time(point.timestamp)}</td>
+                      <td>
+                        <BlockLink number={point.block} />
+                      </td>
+                      <td className="right">
+                        <button type="button" className="quiet" disabled={busy} onClick={() => void act('Back to the state before that jump.', '/back', { id: point.id })}>
+                          Go back to this state
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
 
       <section>
         <h3>Blocks and balances</h3>
@@ -214,7 +216,7 @@ export function DevPage({ chain }: { chain: Chain }) {
             void act(`Mined ${blocks} block(s).`, '/mine', { blocks: Number(blocks) });
           }}
         >
-          <input type="number" min={1} max={1000} value={blocks} onChange={(event) => setBlocks(event.target.value)} aria-label="Blocks" />
+          <input type="number" min={1} max={20} value={blocks} onChange={(event) => setBlocks(event.target.value)} aria-label="Blocks" />
           <button type="submit" disabled={busy}>
             Mine
           </button>

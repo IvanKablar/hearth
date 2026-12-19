@@ -17,16 +17,19 @@ export interface Waypoint {
 /**
  * Time jumps on a dev chain, forwards and backwards. Before each jump the whole state is saved,
  * so every jump can be undone: going back to a waypoint restores state, blocks and time as they were
- * and drops the later waypoints.
+ * and drops the later waypoints. Without `snapshots` jumps only move the clock and leave no waypoint:
+ * the node keeps every saved state in memory.
  */
 export class TimeTravel {
+  readonly snapshots: boolean;
   private readonly dev: DevControls;
   private readonly blockHash: (number: bigint) => Promise<string | null>;
   private points: Waypoint[] = [];
 
-  constructor(dev: DevControls, blockHash: (number: bigint) => Promise<string | null>) {
+  constructor(dev: DevControls, blockHash: (number: bigint) => Promise<string | null>, snapshots = true) {
     this.dev = dev;
     this.blockHash = blockHash;
+    this.snapshots = snapshots;
   }
 
   /** The waypoints still on the chain, oldest first; those of a chain that restarted are dropped. */
@@ -40,7 +43,11 @@ export class TimeTravel {
     return valid;
   }
 
-  async jump(target: number): Promise<Waypoint> {
+  async jump(target: number): Promise<Waypoint | null> {
+    if (!this.snapshots) {
+      await this.dev.setTime(target);
+      return null;
+    }
     const before = await this.dev.latest();
     const id = await this.dev.snapshot();
     await this.dev.setTime(target);

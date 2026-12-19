@@ -3,7 +3,7 @@ import type { DevControls } from '../core/index.ts';
 import { TimeTravel, tokenMatches } from './time-travel.ts';
 
 /** A dev chain in memory: blocks with times, snapshots of the block list. */
-function chain() {
+function chain(keep = true) {
   let blocks = [{ hash: '0x0', timestamp: 1000 }];
   let snapshots: (typeof blocks)[] = [];
   let run = 0;
@@ -28,13 +28,13 @@ function chain() {
     accounts: async () => [],
     send: async () => '0x'
   };
-  const travel = new TimeTravel(dev, async (number) => blocks[Number(number)]?.hash ?? null);
+  const travel = new TimeTravel(dev, async (number) => blocks[Number(number)]?.hash ?? null, keep);
   const restart = () => {
     run++;
     blocks = [{ hash: `0x${run}-0`, timestamp: 5000 }];
     snapshots = [];
   };
-  return { dev, travel, restart, time: async () => (await dev.latest()).timestamp };
+  return { dev, travel, restart, saved: () => snapshots.length, time: async () => (await dev.latest()).timestamp };
 }
 
 describe('TimeTravel', () => {
@@ -54,7 +54,7 @@ describe('TimeTravel', () => {
 
   it('goes back to the state before a jump and drops the later waypoints', async () => {
     const { travel, time } = chain();
-    const first = await travel.jump(9000);
+    const first = (await travel.jump(9000))!;
     await travel.jump(20000);
 
     expect(await travel.back(first.id)).toBe(true);
@@ -69,8 +69,17 @@ describe('TimeTravel', () => {
     restart();
 
     expect(await travel.waypoints()).toEqual([]);
-    const fresh = await travel.jump(7000);
+    const fresh = (await travel.jump(7000))!;
     expect((await travel.waypoints()).map((p) => p.id)).toEqual([fresh.id]);
+  });
+
+  it('only moves the clock when snapshots are off', async () => {
+    const { travel, time, saved } = chain(false);
+
+    expect(await travel.jump(9000)).toBeNull();
+    expect(await time()).toBe(9000);
+    expect(saved()).toBe(0);
+    expect(await travel.waypoints()).toEqual([]);
   });
 });
 

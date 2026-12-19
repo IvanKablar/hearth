@@ -62,7 +62,9 @@ if (labelPaths.length > 0) console.log(`Labels: ${names} names from ${labelPaths
 
 // Protects the dev controls (time travel, mining, balances, sending as any address): one token per user, kept in a file.
 const devToken = await devTokenFrom(process.env['HEARTH_DEV_TOKEN'], DEV_TOKEN_FILE);
-const app = createApp({ chains: [anvil], storage, live, labels: () => labelFiles.current(), devToken });
+// `off` on nodes whose memory is tight: Anvil keeps every saved state in memory.
+const devSnapshots = process.env['HEARTH_DEV_SNAPSHOTS'] !== 'off';
+const app = createApp({ chains: [anvil], storage, live, labels: () => labelFiles.current(), devToken, devSnapshots });
 // The log names the file, not the token: logs may be read by more people than the controls are meant for.
 console.log(
   process.env['HEARTH_DEV_TOKEN']

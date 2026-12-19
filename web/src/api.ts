@@ -11,6 +11,8 @@ export interface Chain {
 /** The dev chain now, and the waypoints to go back to (the chain right before each time jump). */
 export interface DevState {
   enabled: boolean;
+  /** Whether jumps save the state first, to go back to. */
+  snapshots: boolean;
   latest: { number: string; hash: string; timestamp: number };
   waypoints: { id: string; block: string; hash: string; timestamp: number; target: number }[];
 }
