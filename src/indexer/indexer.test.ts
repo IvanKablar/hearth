@@ -12,7 +12,7 @@ import type {
   EvmTransaction
 } from '../core/index.ts';
 import { MemoryStorage } from '../storage/memory/memory-storage.ts';
-import { hasDiverged, Indexer } from './indexer.ts';
+import { BATCH_SIZE, hasDiverged, Indexer } from './indexer.ts';
 
 /** A chain in memory: `mine` adds blocks, `restart` begins a new chain with other hashes. */
 class FakeChain implements ChainAdapter {
@@ -147,13 +147,14 @@ describe('Indexer', () => {
     expect(await storage.transactionLogs('fake', transfer!.hash)).toHaveLength(1);
   });
 
-  it('reads at most 50 blocks per tick', async () => {
-    const { storage, indexer } = setup(120);
+  it('reads one batch per tick and tells whether more blocks are waiting', async () => {
+    const { storage, indexer } = setup(BATCH_SIZE + 20);
 
-    await indexer.tick();
-    expect((await storage.cursor('fake'))?.number).toBe(49n);
-    await indexer.tick();
-    expect((await storage.cursor('fake'))?.number).toBe(99n);
+    expect(await indexer.tick()).toBe(true);
+    expect((await storage.cursor('fake'))?.number).toBe(BigInt(BATCH_SIZE - 1));
+    expect(await indexer.tick()).toBe(false);
+    expect((await storage.cursor('fake'))?.number).toBe(BigInt(BATCH_SIZE + 19));
+    expect(await indexer.tick()).toBe(false);
   });
 
   it('reports nothing when no block is new', async () => {
@@ -179,6 +180,23 @@ describe('Indexer', () => {
 });
 
 describe('Indexer.start', () => {
+  it('catches up without a pause and only then waits for the interval', async () => {
+    vi.useFakeTimers();
+    const { storage, chain, indexer } = setup(3 * BATCH_SIZE);
+
+    indexer.start(1000);
+    await vi.advanceTimersByTimeAsync(10);
+    expect((await storage.cursor('fake'))?.number).toBe(BigInt(3 * BATCH_SIZE - 1));
+
+    chain.mine(1);
+    await vi.advanceTimersByTimeAsync(500);
+    expect((await storage.cursor('fake'))?.number).toBe(BigInt(3 * BATCH_SIZE - 1));
+    await vi.advanceTimersByTimeAsync(600);
+    expect((await storage.cursor('fake'))?.number).toBe(BigInt(3 * BATCH_SIZE));
+    indexer.stop();
+    vi.useRealTimers();
+  });
+
   it('logs an unreachable chain once and again when it is back, not on every retry', async () => {
     vi.useFakeTimers();
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});

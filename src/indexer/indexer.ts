@@ -1,7 +1,7 @@
 import type { BlockData, BlockHeader, ChainAdapter, ChainCursor, ChainEvent, Storage } from '../core/index.ts';
 
-/** Blocks read per tick at most, so a long backlog does not block the live updates. */
-const BATCH_SIZE = 50;
+/** Blocks read and stored per tick at most. */
+export const BATCH_SIZE = 500;
 
 /** Longest wait between two attempts while the chain cannot be read. */
 const MAX_RETRY_MS = 30000;
@@ -28,8 +28,8 @@ export class Indexer {
     this.onEvent = onEvent;
   }
 
-  /** Reads what is new on the chain since the last tick. */
-  async tick(): Promise<void> {
+  /** Reads what is new on the chain since the last tick. True when more blocks are already waiting. */
+  async tick(): Promise<boolean> {
     const chainId = this.adapter.chain.id;
     const head = await this.adapter.headNumber();
     let cursor = await this.storage.cursor(chainId);
@@ -44,7 +44,7 @@ export class Indexer {
     }
 
     const from = cursor ? cursor.number + 1n : 0n;
-    if (from > head) return;
+    if (from > head) return false;
     const to = head - from >= BigInt(BATCH_SIZE) ? from + BigInt(BATCH_SIZE) - 1n : head;
 
     // All blocks of the range at once; the adapter sends the calls together.
@@ -57,16 +57,17 @@ export class Indexer {
       if (!block) break;
       blocks.push(block);
     }
-    if (blocks.length === 0) return;
+    if (blocks.length === 0) return false;
     // The chain changed between the check above and reading the range: the next tick sorts it out.
-    if (cursor && blocks[0]!.header.parentHash !== cursor.hash) return;
+    if (cursor && blocks[0]!.header.parentHash !== cursor.hash) return false;
 
     await this.storage.saveBlocks(chainId, blocks);
     this.onEvent({ type: 'blocks', chainId, blocks: blocks.map((block) => block.header) });
+    return blocks.at(-1)!.header.number < head;
   }
 
   /**
-   * Ticks every `intervalMs` until stopped. While ticks fail (e.g. the node is down) it waits twice as long
+   * Ticks every `intervalMs` until stopped, without a pause while it catches up. While ticks fail (e.g. the node is down) it waits twice as long
    * each time, up to `MAX_RETRY_MS`, and logs only when the failure starts and when the chain is back,
    * so an unreachable node does not flood the log.
    */
@@ -75,8 +76,9 @@ export class Indexer {
     let delay = intervalMs;
     let failing = false;
     const loop = async () => {
+      let behind = false;
       try {
-        await this.tick();
+        behind = await this.tick();
         if (failing) console.log(`Indexer ${chainId}: reachable again`);
         failing = false;
         delay = intervalMs;
@@ -88,7 +90,7 @@ export class Indexer {
         failing = true;
         delay = Math.min(delay * 2, MAX_RETRY_MS);
       }
-      if (this.timer !== null) this.timer = setTimeout(loop, delay);
+      if (this.timer !== null) this.timer = setTimeout(loop, behind ? 0 : delay);
     };
     this.timer = setTimeout(loop, 0);
   }

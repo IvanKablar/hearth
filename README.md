@@ -38,10 +38,11 @@ The Postgres storage test runs when `HEARTH_TEST_DATABASE_URL` is set; point it 
 
 ## What runs today
 
-The indexer reads every block of the Anvil chain into Postgres (at most 50 per tick, one tick per second):
-the block, its transactions and the logs of their receipts. A block costs two RPC calls however many
-transactions it has (`eth_getBlockByNumber` with transactions, `eth_getBlockReceipts` by block hash); the
-calls of one tick travel together as a JSON-RPC batch. Block, transactions, logs and cursor are written in
+The indexer reads every block of the Anvil chain into Postgres, up to 500 per tick: the block, its transactions and
+the logs of their receipts. It ticks once per second, and without a pause while it catches up with a long chain. An
+empty block costs one RPC call (`eth_getBlockByNumber` with transactions), a block with transactions two more however
+many it has (`eth_getBlockReceipts` by block hash, `trace_block`); the calls of one tick travel together as a JSON-RPC
+batch. Block, transactions, logs and cursor are written in
 one database transaction.
 
 When Anvil restarts, the stored cursor block no longer exists on the chain; the indexer clears the chain and

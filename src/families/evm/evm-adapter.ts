@@ -63,9 +63,9 @@ const quantity = (value: bigint) => `0x${value.toString(16)}`;
 /**
  * Reads an EVM chain over JSON-RPC. Adapters for concrete chains set the capabilities.
  *
- * A block costs two calls however many transactions it has: the block with its
- * transactions and all receipts of the block at once. With `capabilities.blockTraces`
- * a block with transactions costs a third: its traces, to find contracts that contracts
+ * An empty block costs one call. A block with transactions costs two, however many it has: the block
+ * with its transactions and all receipts of the block at once. With `capabilities.blockTraces`
+ * it costs a third: its traces, to find contracts that contracts
  * create. Calls made at the same time travel in one HTTP request (JSON-RPC batch).
  */
 export class EvmAdapter implements ChainAdapter {
@@ -102,10 +102,10 @@ export class EvmAdapter implements ChainAdapter {
       throw error;
     }
     // By hash, so the receipts belong to exactly this block even if the chain restarted meanwhile.
-    const withTraces = this.capabilities.blockTraces && block.transactions.length > 0;
+    const empty = block.transactions.length === 0;
     const [receipts, traces] = await Promise.all([
-      this.client.getBlockReceipts({ blockHash: block.hash }),
-      withTraces ? this.blockTraces(block.number) : null
+      empty ? [] : this.client.getBlockReceipts({ blockHash: block.hash }),
+      empty || !this.capabilities.blockTraces ? null : this.blockTraces(block.number)
     ]);
     // The trace API only takes a number; if the chain restarted in between, the traces belong to another block.
     if (traces?.some((trace) => trace.blockHash && lower(trace.blockHash) !== lower(block.hash))) {
