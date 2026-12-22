@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo/hearth-avatar-1024.png" alt="Hearth logo" width="160">
+</p>
+
 # Hearth
 
 A block explorer for local Anvil chains first, built to grow to other EVM chains and later Solana.
