@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Hearth">
+<defs>
+  <radialGradient id="room" cx="512" cy="760" r="820" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#3a271b"/><stop offset=".45" stop-color="#1b1c21"/><stop offset="1" stop-color="#101318"/></radialGradient>
+  <linearGradient id="steel" x1="0" y1="232" x2="0" y2="862" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#f7f8fa"/><stop offset="1" stop-color="#a3adbc"/></linearGradient>
+  <radialGradient id="fire" cx="512" cy="770" r="300" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#e8702f"/><stop offset=".45" stop-color="#a83a26"/><stop offset="1" stop-color="#4a1c1c"/></radialGradient>
+  <radialGradient id="shine" cx="512" cy="790" r="290" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ff9a4a"/><stop offset=".6" stop-color="#ff9a4a" stop-opacity=".8"/><stop offset="1" stop-color="#ff9a4a" stop-opacity="0"/></radialGradient>
+  <radialGradient id="floor"><stop offset="0" stop-color="#ffb04a" stop-opacity=".8"/><stop offset=".5" stop-color="#f5823a" stop-opacity=".25"/><stop offset="1" stop-color="#f5823a" stop-opacity="0"/></radialGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#room)"/>
+<g transform="translate(512 512) scale(1.08) translate(-512 -530)">
+<ellipse cx="512" cy="866" rx="330" ry="58" fill="url(#floor)"/>
+<path d="M376 862V704a136 136 0 0 1 272 0V862Z" fill="url(#fire)"/>
+<path d="M208 256a24 24 0 0 1 24-24H352a24 24 0 0 1 24 24V356A136 136 0 0 0 648 356V256a24 24 0 0 1 24-24H792a24 24 0 0 1 24 24V838a24 24 0 0 1-24 24H648V704A136 136 0 0 0 376 704V862H232a24 24 0 0 1-24-24Z" fill="url(#steel)"/>
+<clipPath id="h"><path d="M208 256a24 24 0 0 1 24-24H352a24 24 0 0 1 24 24V356A136 136 0 0 0 648 356V256a24 24 0 0 1 24-24H792a24 24 0 0 1 24 24V838a24 24 0 0 1-24 24H648V704A136 136 0 0 0 376 704V862H232a24 24 0 0 1-24-24Z"/></clipPath>
+<path clip-path="url(#h)" d="M376 862V704a136 136 0 0 1 272 0V862" fill="none" stroke="url(#shine)" stroke-width="40"/>
+<g>
+  <path fill="#fff3d0" d="M512 630l100 58l-100 58l-100 -58z"/>
+  <path fill="#ffc34f" d="M412 688l100 58v116l-100 -58z"/>
+  <path fill="#f98a3c" d="M612 688l-100 58v116l100 -58z"/>
+</g>
+<g>
+  <path fill="#ffa65e" d="M512 328l52 30l-52 30l-52 -30z"/>
+  <path fill="#f0703a" d="M460 358l52 30v60l-52 -30z"/>
+  <path fill="#cd4b36" d="M564 358l-52 30v60l52 -30z"/>
+  <path fill="#d9604f" d="M512 222l36 21l-36 21l-36 -21z"/>
+  <path fill="#b04048" d="M476 243l36 21v42l-36 -21z"/>
+  <path fill="#8e4258" d="M548 243l-36 21v42l36 -21z"/>
+  <path fill="#8e6480" d="M512 145l23 13.5l-23 13.5l-23 -13.5z"/>
+  <path fill="#6a5470" d="M489 158.5l23 13.5v27l-23 -13.5z"/>
+  <path fill="#50506a" d="M535 158.5l-23 13.5v27l23 -13.5z"/>
+</g>
+</g>
+</svg>
