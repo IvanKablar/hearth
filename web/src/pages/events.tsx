@@ -2,6 +2,7 @@ import { useContext, useEffect, useState } from 'react';
 import { getJson, type Chain, type ChainEventPage } from '../api.ts';
 import { AddressLink, BlockLink, EventDetails, LabelsContext, shortHash, time, TxLink } from '../format.tsx';
 import { keyOf, withNewest } from '../live-events.ts';
+import { listen } from '../live-stream.ts';
 import { navigate, useQuery } from '../router.tsx';
 
 const PAGE = 50;
@@ -50,18 +51,20 @@ export function EventsPage({ chain }: { chain: Chain }) {
     };
     void load();
 
-    const stream = new EventSource(`/api/chains/${chain.id}/stream`);
-    // Also after a lost connection, for what happened meanwhile.
-    stream.addEventListener('open', () => void load());
-    stream.addEventListener('blocks', (message: MessageEvent<string>) => {
-      const { blocks } = JSON.parse(message.data) as { blocks: { transactionCount: number }[] };
-      if (blocks.some((block) => block.transactionCount > 0)) void load();
+    const reload = () => void load();
+    const stop = listen(chain.id, {
+      // Also after a lost connection, for what happened meanwhile.
+      open: reload,
+      blocks: (data) => {
+        const { blocks } = JSON.parse(data) as { blocks: { transactionCount: number }[] };
+        if (blocks.some((block) => block.transactionCount > 0)) void load();
+      },
+      verified: reload,
+      reset: reload
     });
-    stream.addEventListener('verified', () => void load());
-    stream.addEventListener('reset', () => void load());
     return () => {
       closed = true;
-      stream.close();
+      stop();
     };
   }, [chain.id, path]);
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getJson, type Block, type Chain, type Transaction } from '../api.ts';
 import { BlockLink, shortHash, time } from '../format.tsx';
+import { listen } from '../live-stream.ts';
 import { TransactionTable } from '../transaction-table.tsx';
 
 const SHOWN = 15;
@@ -15,22 +16,29 @@ export function HomePage({ chain }: { chain: Chain }) {
     const base = `/api/chains/${chain.id}`;
     const loadTransactions = () =>
       getJson<Transaction[]>(`${base}/transactions?limit=${SHOWN}`).then(setTransactions).catch(() => {});
-    getJson<Block[]>(`${base}/blocks?limit=${SHOWN}`).then(setBlocks).catch(() => setNotice('API unreachable'));
+    const loadBlocks = () =>
+      getJson<Block[]>(`${base}/blocks?limit=${SHOWN}`).then(setBlocks).catch(() => setNotice('API unreachable'));
+    void loadBlocks();
     void loadTransactions();
 
-    const stream = new EventSource(`${base}/stream`);
-    stream.addEventListener('blocks', (message: MessageEvent<string>) => {
-      const { blocks: added } = JSON.parse(message.data) as { blocks: Block[] };
-      setBlocks((current) => [...added.reverse(), ...current].slice(0, SHOWN));
-      if (added.some((block) => block.transactionCount > 0)) void loadTransactions();
-      setNotice('');
+    return listen(chain.id, {
+      // Also when a hidden tab is shown again, for what happened meanwhile.
+      open: () => {
+        void loadBlocks();
+        void loadTransactions();
+      },
+      blocks: (data) => {
+        const { blocks: added } = JSON.parse(data) as { blocks: Block[] };
+        setBlocks((current) => [...added.reverse(), ...current].slice(0, SHOWN));
+        if (added.some((block) => block.transactionCount > 0)) void loadTransactions();
+        setNotice('');
+      },
+      reset: () => {
+        setBlocks([]);
+        setTransactions([]);
+        setNotice(`${chain.name} was restarted; reading it again from genesis.`);
+      }
     });
-    stream.addEventListener('reset', () => {
-      setBlocks([]);
-      setTransactions([]);
-      setNotice(`${chain.name} was restarted; reading it again from genesis.`);
-    });
-    return () => stream.close();
   }, [chain]);
 
   return (
