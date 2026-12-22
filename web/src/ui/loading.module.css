@@ -1,0 +1,22 @@
+.lines {
+  display: grid;
+  gap: var(--space-4);
+  padding-block: var(--space-2);
+}
+
+.line {
+  height: 1rem;
+  border-radius: var(--radius-s);
+  background: var(--surface-raised);
+  animation: wait 1.4s ease-in-out infinite;
+}
+
+.line:first-child {
+  height: 1.75rem;
+}
+
+@keyframes wait {
+  50% {
+    opacity: 0.45;
+  }
+}

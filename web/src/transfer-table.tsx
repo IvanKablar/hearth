@@ -1,7 +1,5 @@
 import type { TokenInfo, TokenTransfer } from './api.ts';
-import { AddressLink, BlockLink, TokenLink, tokenAmount, TxLink } from './format.tsx';
-
-const ZERO = `0x${'0'.repeat(40)}`;
+import { AddressLink, BlockLink, TokenLink, tokenAmount, TxLink, ZERO_ADDRESS } from './format.tsx';
 
 /** Token transfers as a table. `current` marks an address on its own page; `hideToken` on a token's page. */
 export function TransferTable({
@@ -43,8 +41,8 @@ export function TransferTable({
                   <TokenLink token={t.token} info={tokens?.[t.token]} /> <span className="tag">{t.standard}</span>
                 </td>
               )}
-              <td>{t.from === ZERO ? <span className="tag">mint</span> : <AddressLink address={t.from} current={current} />}</td>
-              <td>{t.to === ZERO ? <span className="tag">burn</span> : <AddressLink address={t.to} current={current} />}</td>
+              <td>{t.from === ZERO_ADDRESS ? <span className="tag">mint</span> : <AddressLink address={t.from} current={current} />}</td>
+              <td>{t.to === ZERO_ADDRESS ? <span className="tag">burn</span> : <AddressLink address={t.to} current={current} />}</td>
               <td className="right num">{tokenAmount(t, tokens?.[t.token])}</td>
             </tr>
           ))}

@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useState, type ComponentProps, type MouseEvent } from 'react';
 
 /** A part of the current address; follows links, back and forward. */
 function useLocation(part: 'pathname' | 'search'): string {
@@ -23,15 +23,11 @@ export function navigate(path: string): void {
 }
 
 /** A link inside the app: changes the page without reloading; Ctrl/Cmd-click still opens a new tab. */
-export function Link({ to, children, className, title }: { to: string; children: ReactNode; className?: string; title?: string }) {
+export function Link({ to, ...rest }: { to: string } & Omit<ComponentProps<'a'>, 'href' | 'onClick'>) {
   const follow = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     navigate(to);
   };
-  return (
-    <a href={to} className={className} title={title} onClick={follow}>
-      {children}
-    </a>
-  );
+  return <a {...rest} href={to} onClick={follow} />;
 }

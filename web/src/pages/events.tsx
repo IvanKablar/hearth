@@ -4,6 +4,8 @@ import { AddressLink, BlockLink, EventDetails, LabelsContext, shortHash, time, T
 import { keyOf, withNewest } from '../live-events.ts';
 import { listen } from '../live-stream.ts';
 import { navigate, useQuery } from '../router.tsx';
+import { Loading } from '../ui/loading.tsx';
+import styles from './events.module.css';
 
 const PAGE = 50;
 
@@ -90,10 +92,10 @@ export function EventsPage({ chain }: { chain: Chain }) {
 
   return (
     <>
-      <h2>
-        Events <span className="live">live</span>
-      </h2>
-      <div className="filter">
+      <div className="title">
+        <h1>Events</h1> <span className="live">live</span>
+      </div>
+      <div className={styles['filter']}>
         <label>
           Contract{' '}
           <select value={contract} onChange={(e) => navigate(filtered(e.target.value, event))}>
@@ -128,7 +130,7 @@ export function EventsPage({ chain }: { chain: Chain }) {
           {notice}
         </p>
       )}
-      {!page && !notice && <p className="muted">Loading events…</p>}
+      {!page && !notice && <Loading what="events" />}
       {page?.logs.length === 0 && <p className="muted">{contract || event ? 'No such event yet.' : 'No events yet.'} New ones appear here by themselves.</p>}
       {page && page.logs.length > 0 && (
         <div className="scroll">
@@ -147,7 +149,7 @@ export function EventsPage({ chain }: { chain: Chain }) {
                 <tr key={keyOf(log)}>
                   <td className="num">{time(log.timestamp)}</td>
                   <td>
-                    {!labels[log.address] && names.get(log.address)} <AddressLink address={log.address} />{' '}
+                    {!labels[log.address] && <span className={styles['contract']}>{names.get(log.address)}</span>} <AddressLink address={log.address} />{' '}
                     {labels[log.address] && <span className="muted">{names.get(log.address)}</span>}
                   </td>
                   <td className="wrap">

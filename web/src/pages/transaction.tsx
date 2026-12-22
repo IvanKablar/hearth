@@ -3,22 +3,26 @@ import { useJson, type Chain, type TransactionDetails } from '../api.ts';
 import { AddressLink, Arguments, BlockLink, ether, fee, gwei, method, Status, Target, Verified } from '../format.tsx';
 import { Trace } from '../trace.tsx';
 import { TransferTable } from '../transfer-table.tsx';
+import { Copy } from '../ui/copy.tsx';
+import { Loading } from '../ui/loading.tsx';
+import styles from './transaction.module.css';
 
 export function TransactionPage({ chain, hash }: { chain: Chain; hash: string }) {
   const loaded = useJson<TransactionDetails>(`/api/chains/${chain.id}/transactions/${hash}`);
-  if (loaded.state === 'loading') return <p className="muted">Loading transaction…</p>;
+  if (loaded.state === 'loading') return <Loading what="transaction" />;
   if (loaded.state === 'error') return <p className="error">{loaded.message}</p>;
   const { transaction: tx, contract, call, logs, tokenTransfers, tokens } = loaded.data;
 
   return (
     <>
-      <h2>Transaction</h2>
+      <div className="title">
+        <h1>Transaction</h1>
+        <Status status={tx.status} />
+      </div>
       <dl className="facts">
         <dt>Hash</dt>
-        <dd className="mono">{tx.hash}</dd>
-        <dt>Status</dt>
-        <dd>
-          <Status status={tx.status} />
+        <dd className="mono">
+          {tx.hash} <Copy text={tx.hash} what="transaction hash" />
         </dd>
         <dt>Block</dt>
         <dd>
@@ -26,11 +30,11 @@ export function TransactionPage({ chain, hash }: { chain: Chain; hash: string })
         </dd>
         <dt>From</dt>
         <dd>
-          <AddressLink address={tx.from} /> <span className="muted">nonce {tx.nonce}</span>
+          <AddressLink address={tx.from} /> <Copy text={tx.from} what="sender" /> <span className="muted">nonce {tx.nonce}</span>
         </dd>
         <dt>To</dt>
         <dd>
-          <Target tx={tx} />
+          <Target tx={tx} /> {(tx.to ?? tx.createdContract) && <Copy text={(tx.to ?? tx.createdContract)!} what="receiver" />}
           {contract && (
             <>
               {' '}
@@ -72,29 +76,31 @@ export function TransactionPage({ chain, hash }: { chain: Chain; hash: string })
 
       {tokenTransfers.length > 0 && (
         <section>
-          <h3>Token transfers ({tokenTransfers.length})</h3>
+          <h2>
+            Token transfers <span className="muted num">{tokenTransfers.length}</span>
+          </h2>
           <TransferTable transfers={tokenTransfers} tokens={tokens} />
         </section>
       )}
 
       <section>
-        <h3>Call trace</h3>
+        <h2>Call trace</h2>
         <Trace chain={chain} hash={tx.hash} failed={tx.status === 'reverted'} />
       </section>
 
       <section>
-        <h3>Logs ({logs.length})</h3>
+        <h2>
+          Logs <span className="muted num">{logs.length}</span>
+        </h2>
         {logs.length === 0 && <p className="muted">This transaction emitted no logs.</p>}
         {logs.map((log) => (
-          <article key={log.index} className="log">
+          <article key={log.index} className={styles['log']}>
             <header>
-              <span className="tag">#{log.index}</span> <AddressLink address={log.address} />
-              {log.decoded && <span className="mono"> {log.decoded.signature}</span>}
+              {log.decoded && <strong className="mono">{log.decoded.name}</strong>} <AddressLink address={log.address} />
+              <span className="muted num">#{log.index}</span>
             </header>
             {log.decoded ? (
-              <div className="facts">
-                <Arguments decoded={log.decoded} />
-              </div>
+              <Arguments decoded={log.decoded} />
             ) : (
               <dl className="facts">
                 {log.topics.map((topic, i) => (

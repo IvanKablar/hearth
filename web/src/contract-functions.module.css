@@ -1,0 +1,123 @@
+/* All functions on one sheet, a hairline between them; an open one is set apart by its form. */
+.list {
+  border-radius: var(--radius-m);
+  background: var(--surface);
+}
+
+.list > div:not([hidden]) ~ div {
+  border-top: 1px solid var(--line);
+}
+
+.fn > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  padding: 0.6rem var(--space-4);
+  border-radius: var(--radius-m);
+  list-style: none;
+}
+
+.fn > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fn > summary::before {
+  content: '';
+  align-self: center;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin-right: var(--space-1);
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  rotate: -45deg;
+  transition: rotate var(--fast);
+}
+
+.fn[open] > summary::before {
+  rotate: 45deg;
+}
+
+.fn > summary:hover {
+  background: var(--surface-raised);
+}
+
+.name {
+  font-family: var(--font-code);
+  font-weight: 600;
+}
+
+.body {
+  padding: var(--space-2) var(--space-4) var(--space-4) 2.15rem;
+}
+
+.form {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 46rem;
+}
+
+.outcome {
+  margin-top: var(--space-4);
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.tools input[type='search'] {
+  flex: 0 1 18rem;
+}
+
+.sender {
+  max-width: 46rem;
+  margin-bottom: var(--space-3);
+}
+
+.hint {
+  margin-bottom: var(--space-4);
+  max-width: 68ch;
+  color: var(--muted);
+}
+
+.asOf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.asOf label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.run {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-s);
+  background: var(--bad-soft);
+}
+
+.run.ok {
+  background: var(--ok-soft);
+}
+
+.run strong {
+  color: var(--bad);
+}
+
+.run.ok strong {
+  color: var(--ok);
+}
+
+.values {
+  margin-bottom: var(--space-3);
+}

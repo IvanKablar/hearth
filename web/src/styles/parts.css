@@ -1,0 +1,310 @@
+/* Text */
+.mono {
+  font-family: var(--font-code);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.error {
+  color: var(--bad);
+}
+
+.right {
+  text-align: right;
+}
+
+.label {
+  font-weight: 550;
+}
+
+/* A column only as wide as its content. */
+.tight {
+  width: 1%;
+}
+
+.narrow {
+  max-width: 68ch;
+}
+
+/* For screen readers only. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Page: title, then sections. */
+.title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-5);
+}
+
+section {
+  margin-top: var(--space-6);
+}
+
+section > h2 {
+  margin-bottom: var(--space-3);
+}
+
+section > h2 .muted {
+  font-size: var(--text-m);
+  font-weight: 400;
+}
+
+section > .muted {
+  margin-bottom: var(--space-3);
+}
+
+section > button {
+  margin-top: var(--space-3);
+}
+
+/* A table on its own sheet; wide ones scroll inside it. */
+.scroll {
+  /* Also keeps in what is placed absolutely, such as text for screen readers. */
+  position: relative;
+  overflow-x: auto;
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  scrollbar-width: thin;
+}
+
+.scroll td:first-child,
+.scroll th:first-child {
+  padding-left: var(--space-4);
+}
+
+.scroll td:last-child,
+.scroll th:last-child {
+  padding-right: var(--space-4);
+}
+
+td.wrap {
+  padding-block: var(--space-2);
+  white-space: normal;
+}
+
+/* A failed transaction shows in its row, not only in its last column. */
+tr.failed > td:first-child {
+  box-shadow: inset 3px 0 var(--bad);
+}
+
+/* What just arrived glows and cools down. */
+@keyframes cool-down {
+  from {
+    background-color: var(--action-soft);
+  }
+}
+
+tr.fresh {
+  animation: cool-down 2.4s ease-out;
+}
+
+/* The same address elsewhere on the page, while the pointer is on one of them. */
+[data-lit] {
+  border-radius: var(--radius-s);
+  background: var(--link-soft);
+  box-shadow: 0 0 0 3px var(--link-soft);
+}
+
+/* Names and values, one line each. */
+.facts {
+  display: grid;
+  grid-template-columns: minmax(7rem, max-content) 1fr;
+  margin: 0;
+}
+
+.facts > dt,
+.facts > dd {
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+
+.facts > dt:first-of-type,
+.facts > dd:first-of-type {
+  border-top: 0;
+}
+
+.facts > dt {
+  padding-right: var(--space-5);
+  color: var(--muted);
+}
+
+.facts > dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Small marks */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0.1rem 0.55rem;
+  border-radius: var(--radius-round);
+  font-size: var(--text-s);
+  font-weight: 600;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.pill.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.pill.bad {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+/* The normal case stays calm, so that the other one stands out. */
+.pill.calm {
+  padding-inline: 0;
+  color: var(--ok);
+  font-weight: 500;
+}
+
+.pill.half {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--ink);
+}
+
+.tag {
+  display: inline-block;
+  padding: 0 0.4rem;
+  border-radius: var(--radius-s);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: var(--text-s);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+tbody tr:hover .tag {
+  background: var(--ground);
+}
+
+.tag.in {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  color: var(--action-text);
+  font-size: var(--text-s);
+  font-weight: 600;
+}
+
+.live::before {
+  content: '';
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--action);
+  animation: breathe 2.6s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.notice {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-m);
+  background: var(--action-soft);
+}
+
+/* Decoded values */
+table.args {
+  width: auto;
+}
+
+table.args td {
+  height: auto;
+  padding: 0.15rem var(--space-5) 0.15rem 0;
+  border: 0;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+table.args tr:hover {
+  background: none;
+}
+
+.data {
+  max-height: 14rem;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3);
+  overflow: auto;
+  border-radius: var(--radius-s);
+  background: var(--ground);
+  font-size: var(--text-s);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.dates,
+.structs {
+  margin: 0;
+  padding-left: 1.4rem;
+}
+
+/* Forms */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 9rem 1fr;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.field input {
+  font-family: var(--font-code);
+}
+
+@media (max-width: 640px) {
+  .facts,
+  .field {
+    grid-template-columns: 1fr;
+  }
+
+  .field {
+    gap: var(--space-1);
+  }
+
+  .facts > dt {
+    padding-bottom: 0;
+  }
+
+  .facts > dd {
+    padding-top: 0;
+    border-top: 0;
+  }
+}

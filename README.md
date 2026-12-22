@@ -198,3 +198,24 @@ When the build gave a storage layout (Foundry: `extra_output = ["storageLayout"]
 those without a getter: packed values, strings and byte arrays (long ones from their data slots, up to 1 KB), structs
 member by member. Mappings cannot be listed and dynamic arrays show their length. Cost: one `eth_getStorageAt` per slot,
 on request.
+
+## Look and themes
+
+Colours, fonts and sizes are values (`web/src/styles/tokens.css`), and a theme (`web/src/styles/themes/<id>.css`) is
+one file that sets the colours. Components use the values only, so a theme can be exchanged without touching them.
+There are two: **Forge** (dark) and **Ash** (light). The menu in the header chooses one or follows the system; the
+choice stays in the browser.
+
+A new theme needs three things: a file that sets the same values for `[data-theme='<id>']`, its import in
+`web/src/styles/index.css` and an entry in `web/src/themes.ts`. `test/themes.test.ts` checks that every theme sets the
+same values, that text keeps a contrast of at least 4.5 to 1 and that no colour is written anywhere else.
+
+- **Heat stands for time and action.** New blocks glow and cool down over the next ones; orange also marks buttons
+  that change something. Links are blue, whatever only reads has a quiet button.
+- **Marks for addresses.** Each address has a small mark made from all its digits, so equal ones can be spotted without
+  reading hex. Pointing at an address lights up every other place that shows it. A mark is an aid, not a proof.
+- **What went wrong stands out.** A success is only a check; a revert colours its row and its status.
+- `/` goes to the search. Styles of one component sit next to it as a CSS module.
+
+The fonts are Ubuntu Sans and Ubuntu Sans Mono (licence in `web/src/styles/fonts/LICENCE.txt`). Hearth serves them
+itself; the page loads nothing from elsewhere.

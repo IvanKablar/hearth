@@ -1,0 +1,30 @@
+.nav {
+  position: sticky;
+  z-index: 5;
+  top: var(--header);
+  display: flex;
+  gap: var(--space-5);
+  margin-top: var(--space-5);
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--ground);
+  scrollbar-width: none;
+}
+
+.nav a {
+  flex: none;
+  padding: var(--space-3) 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+}
+
+.nav a:hover {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.nav a[aria-current] {
+  border-bottom-color: var(--action);
+  color: var(--ink);
+  font-weight: 550;
+}

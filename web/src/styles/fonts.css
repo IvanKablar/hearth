@@ -1,0 +1,15 @@
+/* Served by Hearth itself, never from a font service. Licence: fonts/LICENCE.txt */
+@font-face {
+  font-family: 'Ubuntu Sans';
+  src: url('./fonts/ubuntu-sans.woff2') format('woff2');
+  font-weight: 100 800;
+  font-stretch: 75% 100%;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Ubuntu Sans Mono';
+  src: url('./fonts/ubuntu-sans-mono.woff2') format('woff2');
+  font-weight: 400 700;
+  font-display: swap;
+}

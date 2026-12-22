@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { parseEther } from 'viem';
 import { ApiError, getJson, postDev, postJson, type Chain, type ContractFunction, type Decoded, type ReadResult, type TestRun } from './api.ts';
+import styles from './contract-functions.module.css';
 import { Arguments, time, TxLink } from './format.tsx';
-import { Frame, RevertReason } from './trace.tsx';
+import { CallTree, RevertReason } from './trace.tsx';
+import traceStyles from './trace.module.css';
 
 /** What a function call ended with: values, or an error with the decoded revert when there is one. */
 export type CallOutcome = { kind: 'values'; name: string; values: Decoded['args'] } | { kind: 'failed'; message: string; revert: Decoded | null } | { kind: 'note'; content: ReactNode };
@@ -13,16 +15,12 @@ export function outcomeOf(error: unknown): CallOutcome {
 }
 
 export function Outcome({ outcome }: { outcome: CallOutcome }) {
-  if (outcome.kind === 'note') return <div className="outcome">{outcome.content}</div>;
+  if (outcome.kind === 'note') return <div>{outcome.content}</div>;
   if (outcome.kind === 'values') {
-    return (
-      <div className="outcome">
-        <Arguments decoded={{ name: outcome.name, signature: '', args: outcome.values }} />
-      </div>
-    );
+    return <Arguments decoded={{ name: outcome.name, signature: '', args: outcome.values }} />;
   }
   return (
-    <div className="revert">
+    <div className={traceStyles['revert']}>
       {outcome.revert ? (
         <>
           <strong>{outcome.revert.signature}</strong>
@@ -39,7 +37,7 @@ export function Outcome({ outcome }: { outcome: CallOutcome }) {
 export function AsOf({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return (
     <>
-      <div className="as-of">
+      <div className={styles['asOf']}>
         <label>
           <span>As if it were</span>
           <input type="datetime-local" value={value} onChange={(event) => onChange(event.target.value)} />
@@ -52,7 +50,7 @@ export function AsOf({ value, onChange }: { value: string; onChange: (value: str
           <span className="muted">now</span>
         )}
       </div>
-      <p className="muted narrow">
+      <p className={styles['hint']}>
         Reads and test runs see this block time; the chain itself stays as it is. They run against today's state: what would
         have to happen on the chain until then is missing.
       </p>
@@ -63,7 +61,7 @@ export function AsOf({ value, onChange }: { value: string; onChange: (value: str
 /** What a writing function would do: its return values or the reason it fails, and every call it makes. */
 function TestRunResult({ run, at }: { run: TestRun; at: number | null }) {
   return (
-    <div className={run.success ? 'test-run ok' : 'test-run'}>
+    <div className={run.success ? `${styles['run']} ${styles['ok']}` : styles['run']}>
       <p>
         <strong>{run.success ? 'Would succeed' : 'Would fail'}</strong> {at === null ? 'now' : `at ${time(at)}`}
         <span className="muted"> · nothing was sent</span>
@@ -72,9 +70,7 @@ function TestRunResult({ run, at }: { run: TestRun; at: number | null }) {
       {run.outputs.length > 0 && <Arguments decoded={{ name: '', signature: '', args: run.outputs }} />}
       <details>
         <summary>Call tree</summary>
-        <ul className="frames root">
-          <Frame frame={run.trace} />
-        </ul>
+        <CallTree frame={run.trace} />
       </details>
     </div>
   );
@@ -112,46 +108,86 @@ export function FunctionForm({
   };
 
   return (
-    <details className="fn">
+    <details className={styles['fn']}>
       <summary>
-        <span className="mono">{fn.name}</span>
+        <span className={styles['name']}>{fn.name}</span>
         <span className="muted mono">
           ({fn.inputs.map((input) => input.type).join(', ')})
           {fn.outputs.length > 0 && ` → ${fn.outputs.map((output) => output.type).join(', ')}`}
         </span>
         {fn.stateMutability === 'payable' && <span className="tag">payable</span>}
       </summary>
-      <form
-        onSubmit={(event: FormEvent) => {
-          event.preventDefault();
-          void start(run);
-        }}
-      >
-        {fn.inputs.map((input, i) => (
-          <label key={i} className="field">
-            <span className="mono">{input.name}</span>
-            <input
-              value={args[i]}
-              onChange={(event) => setArgs(args.map((value, j) => (j === i ? event.target.value : value)))}
-              placeholder={placeholderOf(input.type)}
-              spellCheck={false}
-            />
-          </label>
-        ))}
-        {extra}
-        <div className="actions">
-          {testRun && (
-            <button type="button" className="quiet" disabled={state.busy} onClick={() => void start(testRun)}>
-              Test run
+      <div className={styles['body']}>
+        <form
+          className={styles['form']}
+          onSubmit={(event: FormEvent) => {
+            event.preventDefault();
+            void start(run);
+          }}
+        >
+          {fn.inputs.map((input, i) => (
+            <label key={i} className="field">
+              <span className="mono">{input.name}</span>
+              <input
+                value={args[i]}
+                onChange={(event) => setArgs(args.map((value, j) => (j === i ? event.target.value : value)))}
+                placeholder={placeholderOf(input.type)}
+                spellCheck={false}
+              />
+            </label>
+          ))}
+          {extra}
+          <div className="actions">
+            {testRun && (
+              <button type="button" className="quiet" disabled={state.busy} onClick={() => void start(testRun)}>
+                Test run
+              </button>
+            )}
+            <button type="submit" className={testRun ? undefined : 'quiet'} disabled={state.busy}>
+              {state.busy ? '…' : action}
             </button>
-          )}
-          <button type="submit" disabled={state.busy}>
-            {state.busy ? '…' : action}
-          </button>
-        </div>
-      </form>
-      {state.outcome && <Outcome outcome={state.outcome} />}
+          </div>
+        </form>
+        {state.outcome && (
+          <div className={styles['outcome']} role="status">
+            <Outcome outcome={state.outcome} />
+          </div>
+        )}
+      </div>
     </details>
+  );
+}
+
+/** Shorter lists are quicker to read than to filter. */
+const FILTER_FROM = 9;
+
+/** The functions of a contract, with a filter by name when there are many. */
+function FunctionList({ functions, tools, answers, children }: { functions: ContractFunction[]; tools?: ReactNode; answers?: ReactNode; children: (fn: ContractFunction) => ReactNode }) {
+  const [filter, setFilter] = useState('');
+  const wanted = filter.trim().toLowerCase();
+  const many = functions.length >= FILTER_FROM;
+  // Hidden rather than removed: what was typed into a form or answered stays.
+  const shown = (fn: ContractFunction) => fn.name.toLowerCase().includes(wanted);
+  return (
+    <>
+      {(many || tools) && (
+        <div className={styles['tools']}>
+          {many && (
+            <input type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={`Filter ${functions.length} functions`} aria-label="Filter functions" />
+          )}
+          {tools}
+        </div>
+      )}
+      {answers}
+      <div className={styles['list']}>
+        {functions.map((fn) => (
+          <div key={fn.signature} hidden={!shown(fn)}>
+            {children(fn)}
+          </div>
+        ))}
+      </div>
+      {!functions.some(shown) && <p className="muted">No function is called like that.</p>}
+    </>
   );
 }
 
@@ -172,36 +208,36 @@ export function ReadFunctions({ chain, address, functions, at }: { chain: Chain;
 
   if (functions.length === 0) return <p className="muted">This contract has no reading functions.</p>;
   return (
-    <>
-      {withoutInputs.length > 0 && (
-        <p>
+    <FunctionList
+      functions={functions}
+      tools={
+        withoutInputs.length > 0 && (
           <button type="button" className="quiet" onClick={() => void readAll()}>
             Read all {withoutInputs.length} without arguments
           </button>
-        </p>
-      )}
-      {all && (
-        <div className="scroll">
-          <table>
-            <tbody>
-              {all.map(({ fn, outcome }) => (
-                <tr key={fn.signature}>
-                  <td className="mono">{fn.name}</td>
-                  <td className="wrap">
-                    <Outcome outcome={outcome} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <div className="fns">
-        {functions.map((fn) => (
-          <FunctionForm key={fn.signature} fn={fn} action="Read" run={(args) => read(fn, args)} at={at} />
-        ))}
-      </div>
-    </>
+        )
+      }
+      answers={
+        all && (
+          <div className={`scroll ${styles['values']}`}>
+            <table>
+              <tbody>
+                {all.map(({ fn, outcome }) => (
+                  <tr key={fn.signature}>
+                    <td className="mono">{fn.name}</td>
+                    <td className="wrap">
+                      <Outcome outcome={outcome} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      }
+    >
+      {(fn) => <FunctionForm key={fn.signature} fn={fn} action="Read" run={(args) => read(fn, args)} at={at} />}
+    </FunctionList>
   );
 }
 
@@ -258,7 +294,7 @@ export function WriteFunctions({ chain, address, functions, at }: { chain: Chain
   if (functions.length === 0) return <p className="muted">This contract has no writing functions.</p>;
   return (
     <>
-      <label className="field sender">
+      <label className={`field ${styles['sender']}`}>
         <span>From</span>
         <input list="hearth-accounts" value={from} onChange={(event) => setFrom(event.target.value)} placeholder="0x… sender" spellCheck={false} />
         <datalist id="hearth-accounts">
@@ -267,15 +303,13 @@ export function WriteFunctions({ chain, address, functions, at }: { chain: Chain
           ))}
         </datalist>
       </label>
-      <p className="muted narrow">
+      <p className={styles['hint']}>
         Any address can send on Anvil (impersonation); it needs ether for the gas, which the control panel can give it.
         Sending needs the dev token saved in the control panel; a test run does not.
       </p>
-      <div className="fns">
-        {functions.map((fn) => (
-          <WriteForm key={fn.signature} chain={chain} address={address} fn={fn} from={from} at={at} />
-        ))}
-      </div>
+      <FunctionList functions={functions}>
+        {(fn) => <WriteForm key={fn.signature} chain={chain} address={address} fn={fn} from={from} at={at} />}
+      </FunctionList>
     </>
   );
 }

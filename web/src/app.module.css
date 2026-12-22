@@ -1,0 +1,163 @@
+.header {
+  position: sticky;
+  z-index: 10;
+  top: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--header-ground);
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  max-width: var(--page);
+  min-height: var(--header);
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink);
+  font-size: 1.2rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.brand:hover {
+  text-decoration: none;
+}
+
+.nav {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.nav a {
+  padding: 0.35rem 0.7rem;
+  border-radius: var(--radius-s);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.nav a:hover {
+  background: var(--surface-raised);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.nav a[aria-current] {
+  background: var(--surface-raised);
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.search {
+  position: relative;
+  flex: 1 1 14rem;
+  max-width: 34rem;
+  margin-left: auto;
+}
+
+.search > svg {
+  position: absolute;
+  top: 50%;
+  left: 0.75rem;
+  color: var(--muted);
+  pointer-events: none;
+  translate: 0 -50%;
+}
+
+.search input {
+  width: 100%;
+  padding-inline: 2.25rem;
+}
+
+.search kbd {
+  position: absolute;
+  top: 50%;
+  right: 0.55rem;
+  padding: 0 0.4rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  color: var(--muted);
+  font: 500 var(--text-s) / 1.35 var(--font-code);
+  pointer-events: none;
+  translate: 0 -50%;
+}
+
+.search input:focus ~ kbd {
+  display: none;
+}
+
+.miss {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  left: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-s);
+  background: var(--bad-soft);
+  box-shadow: var(--shadow);
+  color: var(--bad);
+}
+
+.main {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: var(--space-6) 1.25rem 5rem;
+}
+
+.skip {
+  position: absolute;
+  z-index: 20;
+  top: -4rem;
+  left: 1rem;
+  padding: var(--space-2) var(--space-4);
+  background: var(--action);
+  color: var(--on-action);
+}
+
+.skip:focus {
+  top: 0.5rem;
+}
+
+/* Below this the search gets a row of its own. */
+@media (max-width: 1020px) {
+  .bar {
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-4);
+    padding-block: var(--space-2);
+  }
+
+  .search {
+    order: 1;
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .nav {
+    margin-right: auto;
+  }
+}
+
+@media (max-width: 640px) {
+  .header {
+    position: static;
+  }
+
+  .nav {
+    order: 2;
+    width: 100%;
+    overflow-x: auto;
+  }
+
+  .brand {
+    margin-right: auto;
+  }
+
+  .main {
+    padding-top: var(--space-5);
+  }
+}

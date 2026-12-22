@@ -1,0 +1,42 @@
+/* Forge: the workshop at night. Soot and cool iron; only what is new or does something is hot. */
+[data-theme='forge'] {
+  color-scheme: dark;
+
+  --ground: #14171c;
+  --header-ground: #101318;
+  --surface: #1b1f26;
+  --surface-raised: #252a33;
+  --ink: #e8eaee;
+  --muted: #9ba5b3;
+  --line: #2a303a;
+  --line-strong: #465061;
+  --shadow: 0 10px 30px rgb(0 0 0 / 0.45);
+
+  /* Navigation: steel tempered blue. */
+  --link: #9abdf2;
+  --link-soft: #212e43;
+
+  /* Actions and what just happened: glowing iron. */
+  --action: #f0813d;
+  --action-hover: #ff9a5c;
+  --on-action: #1d0e05;
+  --action-text: #ffa36d;
+  --action-soft: #35231a;
+
+  --ok: #6fcb9d;
+  --ok-soft: #173029;
+  --bad: #ff8a9b;
+  --bad-soft: #3b1d28;
+
+  /* Iron cooling down: how old a block is, newest first. */
+  --heat-0: #fff0c4;
+  --heat-1: #ffc34f;
+  --heat-2: #f5823a;
+  --heat-3: #cd4b36;
+  --heat-4: #8e5672;
+  --heat-5: #465066;
+
+  /* Lightness and strength of the marks that stand for addresses; the hue comes from the address. */
+  --mark-lightness: 0.76;
+  --mark-chroma: 0.1;
+}

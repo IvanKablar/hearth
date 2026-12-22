@@ -1,0 +1,23 @@
+.columns {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.columns section {
+  min-width: 0;
+  margin-top: 0;
+}
+
+.heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+@media (min-width: 1200px) {
+  .columns {
+    grid-template-columns: 18rem 1fr;
+    gap: var(--space-5);
+  }
+}

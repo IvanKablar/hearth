@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { getJson, type CallFrame, type Chain } from './api.ts';
 import { AddressLink, Arguments, ether } from './format.tsx';
+import styles from './trace.module.css';
 
 /** Why the call failed, decoded when possible. */
 export function RevertReason({ frame }: { frame: CallFrame }) {
   if (!frame.error) return null;
   if (!frame.revert) {
     return (
-      <div className="revert">
+      <div className={styles['revert']}>
         <strong>{frame.error}</strong>
         {frame.output && frame.output !== '0x' && <span className="mono muted"> {frame.output.slice(0, 74)}…</span>}
       </div>
@@ -15,7 +16,7 @@ export function RevertReason({ frame }: { frame: CallFrame }) {
   }
   const message = frame.revert.name === 'Error' ? frame.revert.args[0]?.value : null;
   return (
-    <div className="revert">
+    <div className={styles['revert']}>
       <strong>{typeof message === 'string' ? `“${message}”` : frame.revert.signature}</strong>
       {typeof message !== 'string' && frame.revert.args.length > 0 && <Arguments decoded={frame.revert} />}
     </div>
@@ -23,11 +24,13 @@ export function RevertReason({ frame }: { frame: CallFrame }) {
 }
 
 /** One call with the calls it made. */
-export function Frame({ frame }: { frame: CallFrame }) {
-  const callName = frame.call ? frame.call.name : frame.input.length >= 10 ? frame.input.slice(0, 10) : null;
+function Frame({ frame }: { frame: CallFrame }) {
+  // The input of a creation is code, not a function to call.
+  const calls = !frame.type.startsWith('CREATE') && frame.input.length >= 10;
+  const callName = frame.call ? frame.call.name : calls ? frame.input.slice(0, 10) : null;
   return (
-    <li className={frame.error ? 'frame failed' : 'frame'}>
-      <div className="frame-head">
+    <li className={frame.error ? `${styles['frame']} ${styles['failed']}` : styles['frame']}>
+      <div className={styles['head']}>
         <span className="tag">{frame.type}</span>{' '}
         {frame.to ? <AddressLink address={frame.to} /> : <span className="muted">new contract</span>}
         {frame.contract && <span className="muted"> {frame.contract}</span>}
@@ -38,13 +41,22 @@ export function Frame({ frame }: { frame: CallFrame }) {
       {frame.call && frame.call.args.length > 0 && <Arguments decoded={frame.call} />}
       <RevertReason frame={frame} />
       {frame.calls.length > 0 && (
-        <ul className="frames">
+        <ul className={styles['frames']}>
           {frame.calls.map((inner, i) => (
             <Frame key={i} frame={inner} />
           ))}
         </ul>
       )}
     </li>
+  );
+}
+
+/** A call with everything it called, as a tree. */
+export function CallTree({ frame }: { frame: CallFrame }) {
+  return (
+    <ul className={`${styles['frames']} ${styles['root']}`}>
+      <Frame frame={frame} />
+    </ul>
   );
 }
 
@@ -73,11 +85,7 @@ export function Trace({ chain, hash, failed }: { chain: Chain; hash: string; fai
   }, []);
 
   if (trace) {
-    return (
-      <ul className="frames root">
-        <Frame frame={trace} />
-      </ul>
-    );
+    return <CallTree frame={trace} />;
   }
   if (state === 'loading') return <p className="muted">Asking the node for the call trace…</p>;
   if (state === 'error') return <p className="error">{message}</p>;

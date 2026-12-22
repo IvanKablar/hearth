@@ -1,0 +1,74 @@
+.open {
+  width: 2.25rem;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.open:hover {
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+
+.menu {
+  position: fixed;
+  inset: calc(var(--header) + 0.25rem) max(1.25rem, (100vw - var(--page)) / 2) auto auto;
+  width: 15rem;
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2);
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+
+.choice:hover {
+  background: var(--surface-raised);
+}
+
+.choice input {
+  accent-color: var(--action);
+  margin: 0;
+}
+
+.choice .muted {
+  margin-left: auto;
+  font-size: var(--text-s);
+}
+
+/* Drawn with the colours of the theme it stands for: it carries that theme's data-theme. */
+.sample {
+  display: flex;
+  overflow: hidden;
+  width: 3.25rem;
+  height: 1.5rem;
+  border-radius: var(--radius-s);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+
+.sample span {
+  flex: 1;
+}
+
+.ground {
+  background: var(--ground);
+}
+
+.hot {
+  background: linear-gradient(var(--heat-1), var(--heat-3));
+}
+
+.cold {
+  background: var(--link);
+}

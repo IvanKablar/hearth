@@ -7,6 +7,11 @@ import { AddressLink, BlockLink, ether, EventDetails, LabelsContext, tokenAmount
 import { Link } from '../router.tsx';
 import { TransactionTable } from '../transaction-table.tsx';
 import { TransferTable } from '../transfer-table.tsx';
+import { AddressMark } from '../ui/address-mark.tsx';
+import { Copy } from '../ui/copy.tsx';
+import { Loading } from '../ui/loading.tsx';
+import { SectionNav } from '../ui/section-nav.tsx';
+import styles from './address.module.css';
 
 const PAGE = 25;
 
@@ -30,13 +35,13 @@ function VerifyForm({ chain, address, onVerified }: { chain: Chain; address: str
   };
 
   return (
-    <div className="verify">
+    <div className={styles['verify']}>
       <p>
         Not verified. Choose the contract's artifact: <span className="mono">out/X.sol/X.json</span> (Foundry) or{' '}
         <span className="mono">artifacts/contracts/X.sol/X.json</span> (Hardhat). Hearth compares its compiled code with
         the deployed code; nothing is compiled and the file stays on this machine.
       </p>
-      <label className="file">
+      <label className={styles['file']}>
         <input type="file" accept=".json,application/json" onChange={(e) => void upload(e)} disabled={state.busy} />
         <span>Choose artifact…</span>
       </label>
@@ -52,7 +57,7 @@ function StorageRows({ variables, depth = 0 }: { variables: StorageVariable[]; d
       {variables.map((variable) => (
         <Fragment key={`${variable.slot}-${variable.offset}-${variable.label}`}>
           <tr>
-            <td className="mono" style={{ paddingLeft: `${0.75 + depth * 1.25}rem` }}>
+            <td className="mono" style={{ paddingLeft: `${1 + depth * 1.25}rem` }}>
               {variable.label}
             </td>
             <td className="mono muted">{variable.type}</td>
@@ -166,24 +171,36 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
   );
 
   if (error) return <p className="error">{error}</p>;
-  if (!details) return <p className="muted">Loading address…</p>;
+  if (!details) return <Loading what="address" />;
   const { account, contract } = details;
+  const showGas = account?.isContract && gas && gas.length > 0;
+  const showBalances = holdings && holdings.balances.length > 0;
+  const showTransfers = transfers && transfers.transfers.length > 0;
+  const showEvents = events && events.logs.length > 0;
+  const sections = [
+    { id: 'read', name: 'Read', shown: functions },
+    { id: 'storage', name: 'Storage', shown: functions },
+    { id: 'write-contract', name: 'Write', shown: functions && chain.capabilities.devControls },
+    { id: 'transactions', name: 'Transactions', shown: true },
+    { id: 'gas', name: 'Gas', shown: showGas },
+    { id: 'events', name: 'Events', shown: showEvents },
+    { id: 'balances', name: 'Token balances', shown: showBalances },
+    { id: 'transfers', name: 'Token transfers', shown: showTransfers }
+  ].filter((section) => section.shown);
 
   return (
     <DateActionsContext.Provider value={dateActions}>
-      <h2>
-        {contract ? contract.name : account?.isContract ? 'Contract' : 'Address'}{' '}
+      <div className="title">
+        <AddressMark address={details.address} size={36} />
+        <h1>{name ?? contract?.name ?? (account?.isContract ? 'Contract' : 'Address')}</h1>
+        {contract && <Verified match={contract.match} />}
         {details.tokenStandard && <span className="tag">{details.tokenStandard}</span>}
-      </h2>
+      </div>
       <dl className="facts">
         <dt>Address</dt>
-        <dd className="mono">{details.address}</dd>
-        {name && (
-          <>
-            <dt>Name</dt>
-            <dd>{name}</dd>
-          </>
-        )}
+        <dd className="mono">
+          {details.address} <Copy text={details.address} what="address" />
+        </dd>
         {account ? (
           <>
             <dt>Balance</dt>
@@ -218,7 +235,8 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
           <>
             <dt>Contract</dt>
             <dd>
-              <Verified match={contract.match} /> <span className="mono">{contract.sourcePath}</span>
+              {name && <strong className="label">{contract.name} </strong>}
+              <span className="mono">{contract.sourcePath}</span>
               {contract.compiler && <span className="muted"> · solc {contract.compiler}</span>}
             </dd>
           </>
@@ -236,9 +254,11 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
         <VerifyForm chain={chain} address={details.address} onVerified={(verified) => setDetails({ ...details, contract: verified })} />
       )}
 
+      <SectionNav sections={sections} />
+
       {functions && (
         <section>
-          <h3>Read contract</h3>
+          <h2 id="read">Read contract</h2>
           <AsOf value={asOf} onChange={setAsOf} />
           <ReadFunctions chain={chain} address={details.address} functions={functions.reads} at={unixOf(asOf)} />
         </section>
@@ -246,7 +266,7 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
 
       {functions && (
         <section>
-          <h3>Storage</h3>
+          <h2 id="storage">Storage</h2>
           {!storageView ? (
             <>
               <button
@@ -290,14 +310,14 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
 
       {functions && chain.capabilities.devControls && (
         <section>
-          <h3 id="write-contract">Write contract</h3>
+          <h2 id="write-contract">Write contract</h2>
           <AsOf value={asOf} onChange={setAsOf} />
           <WriteFunctions chain={chain} address={details.address} functions={functions.writes} at={unixOf(asOf)} />
         </section>
       )}
 
       <section>
-        <h3>Transactions</h3>
+        <h2 id="transactions">Transactions</h2>
         <TransactionTable transactions={transactions} current={details.address} />
         {details.next && (
           <button type="button" className="quiet" onClick={olderTransactions}>
@@ -306,11 +326,11 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
         )}
       </section>
 
-      {account?.isContract && gas && gas.length > 0 && (
+      {showGas && (
         <section>
-          <h3>
-            Gas per function <span className="muted">(transactions sent straight to this contract)</span>
-          </h3>
+          <h2 id="gas">
+            Gas per function <span className="muted">of transactions sent straight to this contract</span>
+          </h2>
           <div className="scroll">
             <table>
               <thead>
@@ -338,9 +358,9 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
         </section>
       )}
 
-      {events && events.logs.length > 0 && (
+      {showEvents && (
         <section>
-          <h3>Events</h3>
+          <h2 id="events">Events</h2>
           <div className="scroll">
             <table>
               <thead>
@@ -375,9 +395,9 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
         </section>
       )}
 
-      {holdings && holdings.balances.length > 0 && (
+      {showBalances && (
         <section>
-          <h3>Token balances</h3>
+          <h2 id="balances">Token balances</h2>
           <div className="scroll">
             <table>
               <thead>
@@ -410,9 +430,9 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
         </section>
       )}
 
-      {transfers && transfers.transfers.length > 0 && (
+      {showTransfers && (
         <section>
-          <h3>Token transfers</h3>
+          <h2 id="transfers">Token transfers</h2>
           <TransferTable transfers={transfers.transfers} tokens={transfers.tokens} current={details.address} />
           {transfers.next && (
             <button type="button" className="quiet" onClick={olderTransfers}>

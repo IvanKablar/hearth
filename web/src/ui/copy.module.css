@@ -1,0 +1,22 @@
+.copy {
+  min-height: 0;
+  width: 1.6rem;
+  height: 1.6rem;
+  /* Does not make its line taller. */
+  margin-block: -0.3rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  vertical-align: middle;
+}
+
+.copy:hover {
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+
+.done,
+.done:hover {
+  color: var(--ok);
+}

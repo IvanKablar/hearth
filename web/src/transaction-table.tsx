@@ -1,8 +1,8 @@
 import type { Transaction } from './api.ts';
-import { AddressLink, BlockLink, ether, method, Status, Target, TxLink } from './format.tsx';
+import { AddressLink, BlockLink, Ether, method, Status, Target, TxLink } from './format.tsx';
 
-/** Transactions as a table. On an address page `current` marks that address and shows the direction. */
-export function TransactionTable({ transactions, current }: { transactions: Transaction[]; current?: string }) {
+/** Transactions as a table. On an address page `current` marks that address and shows the direction; `fresh` ones light up. */
+export function TransactionTable({ transactions, current, fresh }: { transactions: Transaction[]; current?: string; fresh?: ReadonlySet<string> }) {
   if (transactions.length === 0) return <p className="muted">No transactions.</p>;
   return (
     <div className="scroll">
@@ -13,7 +13,11 @@ export function TransactionTable({ transactions, current }: { transactions: Tran
             <th>Method</th>
             <th>Block</th>
             <th>From</th>
-            {current && <th />}
+            {current && (
+              <th>
+                <span className="unseen">Direction</span>
+              </th>
+            )}
             <th>To</th>
             <th className="right">Value</th>
             <th>Status</th>
@@ -21,11 +25,11 @@ export function TransactionTable({ transactions, current }: { transactions: Tran
         </thead>
         <tbody>
           {transactions.map((tx) => (
-            <tr key={tx.hash}>
+            <tr key={tx.hash} className={[tx.status === 'reverted' && 'failed', fresh?.has(tx.hash) && 'fresh'].filter(Boolean).join(' ') || undefined}>
               <td>
                 <TxLink hash={tx.hash} />
               </td>
-              <td className="mono muted">{method(tx)}</td>
+              <td className="mono">{method(tx)}</td>
               <td>
                 <BlockLink number={tx.blockNumber} />
               </td>
@@ -34,13 +38,15 @@ export function TransactionTable({ transactions, current }: { transactions: Tran
               </td>
               {current && (
                 <td>
-                  <span className="tag">{tx.from === current ? 'out' : 'in'}</span>
+                  <span className={tx.from === current ? 'tag' : 'tag in'}>{tx.from === current ? 'out' : 'in'}</span>
                 </td>
               )}
               <td>
                 <Target tx={tx} current={current} />
               </td>
-              <td className="right num">{ether(tx.value)}</td>
+              <td className="right">
+                <Ether wei={tx.value} />
+              </td>
               <td>
                 <Status status={tx.status} />
               </td>

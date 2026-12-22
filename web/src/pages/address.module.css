@@ -1,0 +1,46 @@
+.verify {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+  margin-top: var(--space-5);
+  padding: var(--space-4) var(--space-5);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-m);
+}
+
+.verify p {
+  flex: 1 1 28rem;
+  max-width: 72ch;
+}
+
+.file {
+  position: relative;
+  cursor: pointer;
+}
+
+.file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+
+.file span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.25rem;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-s);
+  background: var(--action);
+  color: var(--on-action);
+  font-weight: 600;
+}
+
+.file:hover span {
+  background: var(--action-hover);
+}
+
+.file input:focus-visible + span {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}

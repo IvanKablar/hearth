@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { getJson, useJson, type Chain, type TokenDetails, type TransferPage } from '../api.ts';
 import { AddressLink, tokenAmount, Verified } from '../format.tsx';
 import { TransferTable } from '../transfer-table.tsx';
+import { Copy } from '../ui/copy.tsx';
+import { Loading } from '../ui/loading.tsx';
 
 const PAGE = 25;
 
@@ -23,7 +25,7 @@ export function TokenPage({ chain, address }: { chain: Chain; address: string })
       .catch(() => {});
   };
 
-  if (loaded.state === 'loading') return <p className="muted">Loading token…</p>;
+  if (loaded.state === 'loading') return <Loading what="token" />;
   if (loaded.state === 'error') return <p className="error">{loaded.message}</p>;
   const token = loaded.data;
   const info = token.info;
@@ -31,13 +33,16 @@ export function TokenPage({ chain, address }: { chain: Chain; address: string })
 
   return (
     <>
-      <h2>
-        {info?.name ?? 'Token'} {info?.symbol && <span className="muted">({info.symbol})</span>} <span className="tag">{token.standard}</span>
-      </h2>
+      <div className="title">
+        <h1>
+          {info?.name ?? 'Token'} {info?.symbol && <span className="muted">{info.symbol}</span>}
+        </h1>
+        <span className="tag">{token.standard}</span>
+      </div>
       <dl className="facts">
         <dt>Contract</dt>
         <dd>
-          <AddressLink address={token.address} />
+          <AddressLink address={token.address} /> <Copy text={token.address} what="token address" />
           {token.contract && (
             <>
               {' '}
@@ -58,7 +63,9 @@ export function TokenPage({ chain, address }: { chain: Chain; address: string })
       </dl>
 
       <section>
-        <h3>Holders{token.holderCount > token.holders.length && <span className="muted"> (largest {token.holders.length} of {token.holderCount})</span>}</h3>
+        <h2>
+          Holders {token.holderCount > token.holders.length && <span className="muted">largest {token.holders.length} of {token.holderCount}</span>}
+        </h2>
         {token.holders.length === 0 ? (
           <p className="muted">Nobody holds this token.</p>
         ) : (
@@ -66,7 +73,7 @@ export function TokenPage({ chain, address }: { chain: Chain; address: string })
             <table>
               <thead>
                 <tr>
-                  <th className="right">#</th>
+                  <th className="right tight">#</th>
                   <th>Holder</th>
                   {token.standard === 'ERC-1155' && <th>Token id</th>}
                   <th className="right">{fungible ? 'Balance' : 'Tokens held'}</th>
@@ -94,7 +101,7 @@ export function TokenPage({ chain, address }: { chain: Chain; address: string })
       </section>
 
       <section>
-        <h3>Transfers</h3>
+        <h2>Transfers</h2>
         {transfers && (
           <TransferTable transfers={transfers.transfers} tokens={info ? { [token.address]: info } : undefined} hideToken />
         )}

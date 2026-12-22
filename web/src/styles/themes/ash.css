@@ -1,0 +1,38 @@
+/* Ash: the same workshop by day. Pale cool ash, dark iron as ink. */
+[data-theme='ash'] {
+  color-scheme: light;
+
+  --ground: #eaeef2;
+  --header-ground: #f7f9fb;
+  --surface: #fbfcfd;
+  --surface-raised: #eff3f6;
+  --ink: #18202a;
+  --muted: #556070;
+  --line: #d9e0e7;
+  --line-strong: #a9b5c3;
+  --shadow: 0 10px 30px rgb(40 55 75 / 0.18);
+
+  --link: #1c56a6;
+  --link-soft: #dce8f7;
+
+  --action: #bf460f;
+  --action-hover: #a33a0a;
+  --on-action: #ffffff;
+  --action-text: #a63c0b;
+  --action-soft: #fae5d9;
+
+  --ok: #17704a;
+  --ok-soft: #d8efe3;
+  --bad: #ad1f3f;
+  --bad-soft: #f8dde3;
+
+  --heat-0: #f79400;
+  --heat-1: #ee7412;
+  --heat-2: #da5120;
+  --heat-3: #b43a47;
+  --heat-4: #83698f;
+  --heat-5: #9fadbf;
+
+  --mark-lightness: 0.56;
+  --mark-chroma: 0.11;
+}

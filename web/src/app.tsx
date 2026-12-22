@@ -1,5 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { getJson, type Chain } from './api.ts';
+import styles from './app.module.css';
+import { ChainPulse } from './chain-pulse.tsx';
 import { AddressPage } from './pages/address.tsx';
 import { BlockPage } from './pages/block.tsx';
 import { ContractsPage } from './pages/contracts.tsx';
@@ -8,14 +10,47 @@ import { EventsPage } from './pages/events.tsx';
 import { HomePage } from './pages/home.tsx';
 import { TokenPage } from './pages/token.tsx';
 import { TransactionPage } from './pages/transaction.tsx';
-import { LabelsContext } from './format.tsx';
+import { LabelsContext, shortHash } from './format.tsx';
 import { Link, navigate, usePath } from './router.tsx';
+import { AnvilMark, SearchIcon } from './ui/icons.tsx';
+import { useSameAddress } from './ui/same-address.ts';
+import { ThemeMenu } from './ui/theme-menu.tsx';
 
 const PAGE_OF = { block: '/block/', transaction: '/tx/', address: '/address/' } as const;
+
+/** What the browser tab shows for a path. */
+function titleOf(path: string): string {
+  const [, section, id = ''] = path.split('/');
+  const names: Record<string, string> = {
+    block: `Block ${id}`,
+    tx: `Transaction ${shortHash(id)}`,
+    address: `Address ${shortHash(id)}`,
+    token: `Token ${shortHash(id)}`,
+    contracts: 'Contracts',
+    events: 'Events',
+    dev: 'Control panel'
+  };
+  const name = names[section ?? ''];
+  return name ? `${name} · Hearth` : 'Hearth';
+}
+
+const typesText = (target: EventTarget | null) => target instanceof HTMLElement && target.matches('input, select, textarea');
 
 function Search({ chain }: { chain: Chain }) {
   const [term, setTerm] = useState('');
   const [miss, setMiss] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+
+  // `/` goes to the search from anywhere but another field.
+  useEffect(() => {
+    const focus = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || typesText(event.target)) return;
+      event.preventDefault();
+      input.current?.focus();
+    };
+    document.addEventListener('keydown', focus);
+    return () => document.removeEventListener('keydown', focus);
+  }, []);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -25,22 +60,39 @@ function Search({ chain }: { chain: Chain }) {
       .then(({ kind, id }) => {
         setTerm('');
         setMiss('');
+        input.current?.blur();
         navigate(`${PAGE_OF[kind]}${id}`);
       })
       .catch(() => setMiss(`Nothing found for “${query}”`));
   };
 
   return (
-    <form className="search" onSubmit={submit} role="search">
+    <form className={styles['search']} onSubmit={submit} role="search">
+      <SearchIcon />
       <input
+        ref={input}
         value={term}
-        onChange={(event) => setTerm(event.target.value)}
-        placeholder="Block number, transaction hash or address"
-        aria-label="Search"
+        onChange={(event) => {
+          setTerm(event.target.value);
+          setMiss('');
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') return;
+          setMiss('');
+          event.currentTarget.blur();
+        }}
+        placeholder="Block, transaction or address"
+        aria-label="Search for a block number, transaction hash or address"
+        enterKeyHint="search"
         spellCheck={false}
+        autoComplete="off"
       />
-      <button type="submit">Search</button>
-      {miss && <span className="error">{miss}</span>}
+      <kbd aria-hidden="true">/</kbd>
+      {miss && (
+        <span className={styles['miss']} role="alert">
+          {miss}
+        </span>
+      )}
     </form>
   );
 }
@@ -79,23 +131,42 @@ export function App() {
       .catch(() => setLabels({}));
   }, [chain, path]);
 
+  useSameAddress();
+  useEffect(() => {
+    document.title = titleOf(path);
+  }, [path]);
+
+  const pages = [
+    { to: '/contracts', name: 'Contracts', shown: true },
+    { to: '/events', name: 'Events', shown: chain?.capabilities.chainEvents },
+    { to: '/dev', name: 'Control panel', shown: chain?.capabilities.devControls }
+  ];
+
   return (
     <LabelsContext.Provider value={labels}>
-      <header className="top">
-        <div className="bar">
-          <Link to="/" className="brand">
-            Hearth
+      <a className={styles['skip']} href="#main">
+        Skip to the content
+      </a>
+      <header className={styles['header']}>
+        <div className={styles['bar']}>
+          <Link to="/" className={styles['brand']}>
+            <AnvilMark /> Hearth
           </Link>
-          {chain && <span className="chain">{chain.name}</span>}
-          <nav className="nav">
-            <Link to="/contracts">Contracts</Link>
-            {chain?.capabilities.chainEvents && <Link to="/events">Events</Link>}
-            {chain?.capabilities.devControls && <Link to="/dev">Control panel</Link>}
+          <nav className={styles['nav']} aria-label="Pages">
+            {pages
+              .filter((page) => page.shown)
+              .map(({ to, name }) => (
+                <Link key={to} to={to} aria-current={path === to ? 'page' : undefined}>
+                  {name}
+                </Link>
+              ))}
           </nav>
           {chain && <Search chain={chain} />}
+          {chain && <ChainPulse key={chain.id} chain={chain} />}
+          <ThemeMenu />
         </div>
       </header>
-      <main>
+      <main id="main" className={styles['main']}>
         {problem && <p className="error">{problem}</p>}
         {chain && <Page key={path} chain={chain} path={path} />}
       </main>

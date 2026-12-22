@@ -1,0 +1,27 @@
+/* What all themes share. A theme may override any of these, but only has to set its colours. */
+:root {
+  --font-text: 'Ubuntu Sans', system-ui, sans-serif;
+  --font-code: 'Ubuntu Sans Mono', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
+
+  --text-s: 0.8125rem;
+  --text-m: 0.9375rem;
+  --text-l: 1.125rem;
+  --text-xl: 1.75rem;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2.5rem;
+
+  --radius-s: 5px;
+  --radius-m: 9px;
+  --radius-round: 999px;
+
+  --page: 84rem;
+  --header: 3.75rem;
+
+  --fast: 130ms;
+  --slow: 900ms;
+}

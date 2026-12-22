@@ -4,6 +4,8 @@ import type { Decoded, Log, TokenInfo, TokenTransfer, Transaction } from './api.
 import { DateValue } from './date-value.tsx';
 import { namesDate, secondsOf } from './dates.ts';
 import { Link } from './router.tsx';
+import { AddressMark } from './ui/address-mark.tsx';
+import { CheckIcon, CrossIcon, HalfShieldIcon, ShieldIcon } from './ui/icons.tsx';
 
 export const shortHash = (hash: string) => `${hash.slice(0, 10)}…${hash.slice(-6)}`;
 
@@ -13,6 +15,11 @@ export { time } from './time.ts';
 export const unixOf = (value: string) => (value ? Math.floor(new Date(value).getTime() / 1000) : null);
 
 export const ether = (wei: string) => `${formatEther(BigInt(wei))} ETH`;
+
+/** An amount in a table: nothing sent steps back, so that amounts stand out. */
+export function Ether({ wei }: { wei: string }) {
+  return <span className={wei === '0' ? 'num muted' : 'num'}>{ether(wei)}</span>;
+}
 
 export const gwei = (wei: string) => `${formatGwei(BigInt(wei))} gwei`;
 
@@ -32,6 +39,9 @@ export function tokenAmount(transfer: Pick<TokenTransfer, 'standard' | 'value' |
 }
 
 export const ADDRESS = /^0x[0-9a-f]{40}$/;
+
+/** Stands for nobody: tokens are minted from it and burnt to it, and unset addresses hold it. */
+export const ZERO_ADDRESS = `0x${'0'.repeat(40)}`;
 
 /** Longer lists stay JSON, which scrolls. */
 const MAX_LISTED = 50;
@@ -93,12 +103,14 @@ export function Value({ value, name = '', type = '' }: { value: unknown; name?: 
 /** The arguments of a decoded call, event or error. */
 export function Arguments({ decoded }: { decoded: Decoded }) {
   if (decoded.args.length === 0) return <span className="muted">no arguments</span>;
+  // An output without a name gets one from the server (out0, out1, …), which says nothing while there is only one.
+  const only = decoded.args.length === 1 && /^out\d+$/.test(decoded.args[0]!.name);
   return (
     <table className="args">
       <tbody>
         {decoded.args.map((arg, i) => (
           <tr key={i}>
-            <td className="mono">{arg.name}</td>
+            {!only && <td className="mono">{arg.name}</td>}
             <td className="mono muted">{arg.type}</td>
             <td>
               {/* An output without a name is what the function is called after. */}
@@ -132,9 +144,10 @@ export function TokenLink({ token, info }: { token: string; info?: TokenInfo | n
 
 /** A contract's verification as a badge. */
 export function Verified({ match }: { match: 'full' | 'partial' }) {
+  const full = match === 'full';
   return (
-    <span className="pill success" title={match === 'full' ? 'Same code and metadata as the artifact' : 'Same code; the metadata hash differs'}>
-      Verified · {match} match
+    <span className={full ? 'pill ok' : 'pill half'} title={full ? 'Same code and metadata as the artifact' : 'Same code; the metadata hash differs'}>
+      {full ? <ShieldIcon size={14} /> : <HalfShieldIcon size={14} />} Verified · {match} match
     </span>
   );
 }
@@ -142,14 +155,19 @@ export function Verified({ match }: { match: 'full' | 'partial' }) {
 /** Names for addresses of the current chain (address → name), from the server's label files. */
 export const LabelsContext = createContext<Readonly<Record<string, string>>>({});
 
-/** An address by its name when one is known (the full address in the tooltip), otherwise shortened. */
+/** An address with its mark, by its name when one is known (the full address in the tooltip), otherwise shortened. */
 export function AddressLink({ address, current }: { address: string; current?: string }) {
   const name = useContext(LabelsContext)[address];
-  const text = name ? <span className="label">{name}</span> : shortHash(address);
-  if (address === current) return <span className={name ? undefined : 'mono'} title={address}>{text}</span>;
+  if (address === ZERO_ADDRESS && !name) return <span className="muted" title={address}>zero address</span>;
+  const content = (
+    <>
+      <AddressMark address={address} /> {name ? <span className="label">{name}</span> : <span className="mono">{shortHash(address)}</span>}
+    </>
+  );
+  if (address === current) return <span title={address} data-address={address}>{content}</span>;
   return (
-    <Link to={`/address/${address}`} className={name ? undefined : 'mono'} title={address}>
-      {text}
+    <Link to={`/address/${address}`} title={address} data-address={address}>
+      {content}
     </Link>
   );
 }
@@ -171,7 +189,18 @@ export function BlockLink({ number }: { number: string }) {
 }
 
 export function Status({ status }: { status: Transaction['status'] }) {
-  return <span className={`pill ${status}`}>{status === 'success' ? 'Success' : 'Reverted'}</span>;
+  if (status === 'success') {
+    return (
+      <span className="pill calm">
+        <CheckIcon size={14} /> Success
+      </span>
+    );
+  }
+  return (
+    <span className="pill bad">
+      <CrossIcon size={12} /> Reverted
+    </span>
+  );
 }
 
 /** Where a transaction goes: its receiver, or the contract it created. */

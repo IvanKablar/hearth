@@ -1,5 +1,6 @@
 import { createContext, useContext, useState } from 'react';
 import { getJson, postDev, type Chain, type DevState } from './api.ts';
+import styles from './date-value.module.css';
 import { secondsOf } from './dates.ts';
 import { time } from './time.ts';
 
@@ -44,7 +45,7 @@ function JumpButton({ chain, to }: { chain: Chain; to: number }) {
     );
   }
   return (
-    <span className="confirm">
+    <span className={styles['confirm']}>
       Move the chain's clock {to < from ? 'back ' : ''}from {time(from)} to {time(to)}, for everybody on it?{' '}
       <button type="button" className="link" disabled={busy} onClick={jump}>
         Jump
@@ -63,7 +64,7 @@ export function DateValue({ value }: { value: string }) {
   const seconds = secondsOf(value);
   if (seconds === null) return <span className="mono">{value}</span>;
   return (
-    <span className="date">
+    <span className={styles['date']}>
       <span className="mono">{value}</span>
       <strong>{time(seconds)}</strong>
       {actions && (

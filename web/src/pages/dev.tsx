@@ -2,6 +2,10 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { parseEther } from 'viem';
 import { devToken, getJson, postDev, type Chain, type DevState } from '../api.ts';
 import { BlockLink, time, unixOf } from '../format.tsx';
+import { clockNote } from '../time.ts';
+import { CheckIcon } from '../ui/icons.tsx';
+import { Loading } from '../ui/loading.tsx';
+import styles from './dev.module.css';
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -76,32 +80,28 @@ export function DevPage({ chain }: { chain: Chain }) {
   };
 
   if (!chain.capabilities.devControls) return <p className="error">{chain.name} has no dev controls.</p>;
-  if (!state) return <p className="muted">Loading the dev chain…</p>;
+  if (!state) return message ? <p className="error">{message.text}</p> : <Loading what="the dev chain" />;
   const now = state.latest.timestamp;
+  const note = clockNote(now, Date.now() / 1000);
   const waypoints = [...state.waypoints].reverse();
+  const jumps = (list: typeof FORWARD, way: 'forward' | 'back') =>
+    list.map(({ label, by }) => (
+      <button key={label} type="button" className="quiet" disabled={busy} onClick={() => jump({ by }, `Jumped ${label.slice(1)} ${way}.`)}>
+        {label}
+      </button>
+    ));
 
-  return (
-    <>
-      <h2>Control panel</h2>
-      <dl className="facts">
-        <dt>Chain time</dt>
-        <dd className="num">
-          {time(now)} <span className="muted">(this computer: {time(Math.floor(Date.now() / 1000))})</span>
-        </dd>
-        <dt>Latest block</dt>
-        <dd>
-          <BlockLink number={state.latest.number} />
-        </dd>
-      </dl>
-
-      {!state.enabled && (
-        <p className="notice">
-          Read only: this Hearth has no dev token.
-        </p>
-      )}
-      <form className="token" onSubmit={saveToken}>
+  // Without the token nothing here works, so it is asked for first.
+  const missing = state.enabled && !devToken.get();
+  const tokenSection = (
+    <section>
+      <h2>Dev token</h2>
+      {!state.enabled && <p className="notice">Read only: this Hearth has no dev token.</p>}
+      <form className={styles['token']} onSubmit={saveToken}>
         <label className="field">
-          <span>Dev token</span>
+          <span>
+            Token {devToken.get() && token === devToken.get() && <span className="pill calm" title="Saved in this browser"><CheckIcon size={14} /> saved</span>}
+          </span>
           <input
             type="password"
             value={token}
@@ -114,56 +114,79 @@ export function DevPage({ chain }: { chain: Chain }) {
           Save
         </button>
       </form>
+    </section>
+  );
+
+  return (
+    <>
+      <div className="title">
+        <h1>Control panel</h1>
+      </div>
+      {missing && tokenSection}
+
+      <div className={styles['clock']}>
+        <div className={`${styles['side']} ${styles['back']}`} role="group" aria-label="Back">
+          {jumps([...BACK].reverse(), 'back')}
+        </div>
+        <div className={styles['now']}>
+          <div className="muted">Chain time</div>
+          <div className={`${styles['time']} num`}>{time(now)}</div>
+          <div className="muted">
+            Block <BlockLink number={state.latest.number} />
+            {note && (
+              <>
+                {' · '}
+                <span className={note.endsWith('ahead') ? styles['ahead'] : undefined}>{note.endsWith('ahead') ? `${note} of this computer` : note}</span>
+              </>
+            )}
+          </div>
+        </div>
+        <div className={styles['side']} role="group" aria-label="Forward">
+          {jumps(FORWARD, 'forward')}
+        </div>
+      </div>
+
       {message && (
-        <p role="status" className={message.error ? 'error' : 'notice'}>
+        <p role="status" className={`notice ${styles['message']}${message.error ? ` ${styles['failed']}` : ''}`}>
           {message.text}
         </p>
       )}
 
-      <section>
-        <h3>Forward</h3>
-        <div className="actions">
-          {FORWARD.map(({ label, by }) => (
-            <button key={label} type="button" disabled={busy} onClick={() => jump({ by }, `Jumped ${label.slice(1)} forward.`)}>
-              {label}
+      <div className={styles['ways']}>
+        <section>
+          <h2>Back</h2>
+          <p className="muted">
+            Sets only the clock back; every transaction stays. Block times then run backwards, so contracts that stored a
+            time may see an unusual state.
+          </p>
+          <div className="actions">
+            <input type="datetime-local" value={backTo} onChange={(event) => setBackTo(event.target.value)} aria-label="Back to" />
+            <button type="button" disabled={busy || !backTo} onClick={() => jump({ to: unixOf(backTo)! }, `Jumped to ${backTo}.`)}>
+              Jump back
             </button>
-          ))}
-        </div>
-        <div className="actions">
-          <input type="datetime-local" value={forwardTo} onChange={(event) => setForwardTo(event.target.value)} aria-label="Forward to" />
-          <button type="button" className="quiet" disabled={busy || !forwardTo} onClick={() => jump({ to: unixOf(forwardTo)! }, `Jumped to ${forwardTo}.`)}>
-            Jump to this time
-          </button>
-        </div>
-      </section>
-
-      <section>
-        <h3>Back</h3>
-        <p className="muted narrow">
-          Sets only the clock back; every transaction stays. Block times then run backwards, so contracts that stored a
-          time may see an unusual state.
-        </p>
-        <div className="actions">
-          {BACK.map(({ label, by }) => (
-            <button key={label} type="button" disabled={busy} onClick={() => jump({ by }, `Jumped ${label.slice(1)} back.`)}>
-              {label}
+            <button type="button" className="quiet" disabled={busy} onClick={() => jump({ to: Math.floor(Date.now() / 1000) }, 'Clock set to now.')}>
+              To now
             </button>
-          ))}
-          <button type="button" disabled={busy} onClick={() => jump({ to: Math.floor(Date.now() / 1000) }, 'Clock set to now.')}>
-            To now
-          </button>
-        </div>
-        <div className="actions">
-          <input type="datetime-local" value={backTo} onChange={(event) => setBackTo(event.target.value)} aria-label="Back to" />
-          <button type="button" className="quiet" disabled={busy || !backTo} onClick={() => jump({ to: unixOf(backTo)! }, `Jumped to ${backTo}.`)}>
-            Jump to this time
-          </button>
-        </div>
-      </section>
+          </div>
+        </section>
+        <section>
+          <h2>Forward</h2>
+          <p className="muted">
+            Moves the clock ahead and mines one block there. Nothing happens in between: no blocks and no
+            transactions.
+          </p>
+          <div className="actions">
+            <input type="datetime-local" value={forwardTo} onChange={(event) => setForwardTo(event.target.value)} aria-label="Forward to" />
+            <button type="button" disabled={busy || !forwardTo} onClick={() => jump({ to: unixOf(forwardTo)! }, `Jumped to ${forwardTo}.`)}>
+              Jump forward
+            </button>
+          </div>
+        </section>
+      </div>
 
       {state.snapshots && (
         <section>
-          <h3>State before a jump</h3>
+          <h2>State before a jump</h2>
           <p className="muted narrow">
             Before every jump Hearth saves the whole chain. Going back restores state, blocks and time as they were and
             drops everything that happened after, later waypoints included. Hearth then reads the chain again; backends
@@ -179,7 +202,9 @@ export function DevPage({ chain }: { chain: Chain }) {
                     <th>Before the jump to</th>
                     <th>Chain time then</th>
                     <th>Block</th>
-                    <th />
+                    <th>
+                      <span className="unseen">Go back</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -205,46 +230,50 @@ export function DevPage({ chain }: { chain: Chain }) {
       )}
 
       <section>
-        <h3>Blocks and balances</h3>
-        <form
-          className="actions"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void act(`Mined ${blocks} block(s).`, '/mine', { blocks: Number(blocks) });
-          }}
-        >
-          <input type="number" min={1} max={20} value={blocks} onChange={(event) => setBlocks(event.target.value)} aria-label="Blocks" />
-          <button type="submit" disabled={busy}>
-            Mine
-          </button>
-        </form>
-        <form
-          className="actions"
-          onSubmit={(event) => {
-            event.preventDefault();
-            let wei: string;
-            try {
-              wei = parseEther(balance.ether.trim()).toString();
-            } catch {
-              setMessage({ text: 'The amount is not a number of ether.', error: true });
-              return;
-            }
-            void act(`Balance of ${balance.address} set to ${balance.ether} ETH.`, '/balance', { address: balance.address.trim(), wei });
-          }}
-        >
-          <input
-            className="mono wide"
-            value={balance.address}
-            onChange={(event) => setBalance({ ...balance, address: event.target.value })}
-            placeholder="0x… address"
-            spellCheck={false}
-          />
-          <input value={balance.ether} onChange={(event) => setBalance({ ...balance, ether: event.target.value })} placeholder="ETH" aria-label="Ether" />
-          <button type="submit" disabled={busy}>
-            Set balance
-          </button>
-        </form>
+        <h2>Blocks and balances</h2>
+        <div className={styles['forms']}>
+          <form
+            className="actions"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void act(`Mined ${blocks} block(s).`, '/mine', { blocks: Number(blocks) });
+            }}
+          >
+            <input type="number" className={styles['count']} min={1} max={20} value={blocks} onChange={(event) => setBlocks(event.target.value)} aria-label="Blocks" />
+            <button type="submit" disabled={busy}>
+              Mine
+            </button>
+          </form>
+          <form
+            className="actions"
+            onSubmit={(event) => {
+              event.preventDefault();
+              let wei: string;
+              try {
+                wei = parseEther(balance.ether.trim()).toString();
+              } catch {
+                setMessage({ text: 'The amount is not a number of ether.', error: true });
+                return;
+              }
+              void act(`Balance of ${balance.address} set to ${balance.ether} ETH.`, '/balance', { address: balance.address.trim(), wei });
+            }}
+          >
+            <input
+              className={`mono ${styles['address']}`}
+              aria-label="Address"
+              value={balance.address}
+              onChange={(event) => setBalance({ ...balance, address: event.target.value })}
+              placeholder="0x… address"
+              spellCheck={false}
+            />
+            <input className={styles['amount']} value={balance.ether} onChange={(event) => setBalance({ ...balance, ether: event.target.value })} placeholder="ETH" aria-label="Ether" />
+            <button type="submit" disabled={busy}>
+              Set balance
+            </button>
+          </form>
+        </div>
       </section>
+      {!missing && tokenSection}
     </>
   );
 }

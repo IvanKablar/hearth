@@ -1,0 +1,53 @@
+.frames {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.frames .frames {
+  margin-left: 0.45rem;
+  padding-left: var(--space-5);
+  border-left: 1px solid var(--line-strong);
+}
+
+.root {
+  padding: var(--space-3) var(--space-4);
+  overflow-x: auto;
+  border-radius: var(--radius-m);
+  background: var(--surface);
+}
+
+.frame {
+  position: relative;
+  padding-block: var(--space-1);
+}
+
+/* The branch from the caller's line to the call. */
+.frames .frames > .frame::before {
+  content: '';
+  position: absolute;
+  top: 1.05rem;
+  left: calc(-1 * var(--space-5));
+  width: 1rem;
+  border-top: 1px solid var(--line-strong);
+}
+
+.failed > .head {
+  box-shadow: inset 3px 0 var(--bad);
+  padding-left: var(--space-2);
+}
+
+.head {
+  overflow-wrap: anywhere;
+}
+
+.revert {
+  margin-block: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-s);
+  background: var(--bad-soft);
+}
+
+.revert strong {
+  color: var(--bad);
+}

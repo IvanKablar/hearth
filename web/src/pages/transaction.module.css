@@ -1,0 +1,32 @@
+.log {
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+}
+
+.log + .log {
+  border-top: 1px solid var(--line);
+}
+
+.log:first-of-type {
+  border-radius: var(--radius-m) var(--radius-m) 0 0;
+}
+
+.log:last-of-type {
+  border-radius: 0 0 var(--radius-m) var(--radius-m);
+}
+
+.log:only-of-type {
+  border-radius: var(--radius-m);
+}
+
+.log header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.log header > :last-child {
+  margin-left: auto;
+}

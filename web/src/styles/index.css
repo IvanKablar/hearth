@@ -1,0 +1,16 @@
+/*
+ * Three layers, each only using the one before:
+ *   tokens   sizes and fonts (tokens.css) and the colours of a theme (themes/*.css)
+ *   base     bare elements: text, links, tables, buttons, fields
+ *   parts    small classes several pages share
+ * Styles of a single component sit next to it as a CSS module, outside the layers, so they win.
+ * Colours are written in the theme files only.
+ */
+@layer tokens, base, parts;
+
+@import './fonts.css';
+@import './tokens.css' layer(tokens);
+@import './themes/forge.css' layer(tokens);
+@import './themes/ash.css' layer(tokens);
+@import './base.css' layer(base);
+@import './parts.css' layer(parts);

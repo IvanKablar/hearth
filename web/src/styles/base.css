@@ -1,0 +1,217 @@
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  /* Anchors stop below the sticky header and the section bar. */
+  scroll-padding-top: calc(var(--header) + 4rem);
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: var(--text-m) / 1.5 var(--font-text);
+  font-synthesis: none;
+}
+
+h1,
+h2 {
+  margin: 0;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: var(--text-xl);
+  font-weight: 650;
+  letter-spacing: -0.012em;
+}
+
+h2 {
+  font-size: var(--text-l);
+  font-weight: 600;
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--link);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+  border-radius: var(--radius-s);
+}
+
+::selection {
+  background: var(--action);
+  color: var(--on-action);
+}
+
+code,
+pre {
+  font-family: var(--font-code);
+}
+
+/* Tables: hairlines between rows, the row under the pointer lifted. */
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line-strong);
+  color: var(--muted);
+  font-size: var(--text-s);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+td {
+  height: 2.625rem;
+  padding: var(--space-1) var(--space-3);
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+tbody tr:first-child > td {
+  border-top: 0;
+}
+
+tbody tr {
+  transition: background-color var(--fast);
+}
+
+/* Buttons: one filled kind for what changes something, everything else is quiet. */
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 2.25rem;
+  padding: 0 var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius-s);
+  background: var(--action);
+  color: var(--on-action);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--fast),
+    border-color var(--fast),
+    color var(--fast);
+}
+
+button:hover {
+  background: var(--action-hover);
+}
+
+button.quiet {
+  border-color: var(--line-strong);
+  background: transparent;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+button.quiet:hover {
+  border-color: var(--action);
+  background: var(--action-soft);
+  color: var(--action-text);
+}
+
+button.link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--action-text);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 0.2em;
+}
+
+button.link:hover {
+  text-decoration-color: currentColor;
+}
+
+button:disabled {
+  border-color: transparent;
+  background: var(--surface-raised);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+button.link:disabled {
+  background: none;
+}
+
+input:not([type='file'], [type='radio']),
+select {
+  min-width: 0;
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  background: var(--ground);
+  color: var(--ink);
+  font: inherit;
+  transition: border-color var(--fast);
+}
+
+input:not([type='file'], [type='radio']):hover,
+select:hover {
+  border-color: var(--muted);
+}
+
+input:focus-visible,
+select:focus-visible {
+  border-color: var(--action);
+  outline: 2px solid color-mix(in srgb, var(--action) 35%, transparent);
+  outline-offset: 0;
+}
+
+::placeholder {
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+summary {
+  cursor: pointer;
+}
+
+summary::marker {
+  color: var(--muted);
+}
+
+@media (hover: hover) {
+  tbody tr:hover {
+    background: var(--surface-raised);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
