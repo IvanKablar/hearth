@@ -1,7 +1,8 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { BlockHeader, ChainAdapter, EvmArtifact, EvmSources, EvmVerifiedContract, Storage, StorageLayout } from '../../core/index.ts';
-import { projectRootOf, readSources, sourceLocationOf, type SourceLocation } from './sources.ts';
+import { SourceLines } from './source-lines.ts';
+import { projectRootOf, readSourceMap, readSources, sourceLocationOf, type SourceLocation } from './sources.ts';
 import { matchCode, parseArtifact, storageLayoutOf } from './verification.ts';
 
 /**
@@ -80,6 +81,8 @@ export class ArtifactDirectories {
   private readonly fingerprints = new Map<string, string>();
   /** Where the sources of each artifact lie, by directory and artifact id, as of the directory's last read. */
   private readonly sources = new Map<string, Map<string, SourceLocation>>();
+  /** Source lines by artifact id; Hardhat's compiler output is megabytes, so it is read once per build. */
+  private readonly lines = new Map<string, Promise<SourceLines | null>>();
 
   constructor(directories: readonly string[], storage: Storage) {
     this.directories = directories;
@@ -105,6 +108,7 @@ export class ArtifactDirectories {
       const { artifacts, sources } = await readArtifactDirectory(directory);
       await this.storage.saveArtifacts(artifacts);
       this.sources.set(directory, sources);
+      this.lines.clear();
       this.fingerprints.set(directory, fingerprint);
       read.push({ directory, artifacts: artifacts.length });
     }
@@ -116,11 +120,29 @@ export class ArtifactDirectories {
    * e.g. after a new build or for an uploaded artifact.
    */
   async sourcesOf(artifactId: string): Promise<EvmSources | null> {
+    const location = this.locationOf(artifactId);
+    return location ? readSources(location) : null;
+  }
+
+  /** The source lines of an artifact's deployed code; null when its build left no source map or sources. */
+  sourceLinesOf(artifact: EvmArtifact): Promise<SourceLines | null> {
+    if (!this.lines.has(artifact.id)) this.lines.set(artifact.id, this.readLines(artifact));
+    return this.lines.get(artifact.id)!;
+  }
+
+  private async readLines(artifact: EvmArtifact): Promise<SourceLines | null> {
+    const location = this.locationOf(artifact.id);
+    if (!location) return null;
+    const [map, sources] = await Promise.all([readSourceMap(location), readSources(location)]);
+    return map && sources.files.length > 0 ? new SourceLines(artifact.runtimeCode, map.sourceMap, map.paths, sources.files) : null;
+  }
+
+  private locationOf(artifactId: string): SourceLocation | undefined {
     for (const locations of this.sources.values()) {
       const location = locations.get(artifactId);
-      if (location) return readSources(location);
+      if (location) return location;
     }
-    return null;
+    return undefined;
   }
 }
 

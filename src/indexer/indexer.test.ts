@@ -17,7 +17,7 @@ import { BATCH_SIZE, hasDiverged, Indexer } from './indexer.ts';
 /** A chain in memory: `mine` adds blocks, `restart` begins a new chain with other hashes. */
 class FakeChain implements ChainAdapter {
   readonly chain = { id: 'fake', family: 'evm' as const, name: 'Fake' };
-  readonly capabilities = { devControls: true, traces: false, blockTraces: false, chainEvents: false, finality: [], reorgs: false, resets: true };
+  readonly capabilities = { devControls: true, traces: false, blockTraces: false, opcodeTraces: false, chainEvents: false, finality: [], reorgs: false, resets: true };
   private blocks: BlockData[] = [];
   private run = 0;
 
@@ -105,6 +105,14 @@ class FakeChain implements ChainAdapter {
 
   async storageAt(): Promise<string> {
     return `0x${'0'.repeat(64)}`;
+  }
+
+  async steps(): Promise<null> {
+    return null;
+  }
+
+  async stepsOfCall(): Promise<never[]> {
+    return [];
   }
 }
 

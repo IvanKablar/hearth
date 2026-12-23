@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 import { formatEther, formatGwei, formatUnits } from 'viem';
-import type { Decoded, Log, TokenInfo, TokenTransfer, Transaction } from './api.ts';
+import type { Decoded, Log, SourceLine, TokenInfo, TokenTransfer, Transaction } from './api.ts';
 import { DateValue } from './date-value.tsx';
 import { namesDate, secondsOf } from './dates.ts';
 import { Link } from './router.tsx';
@@ -156,6 +156,16 @@ export function Verified({ match }: { match: 'full' | 'partial' }) {
 export const LabelsContext = createContext<Readonly<Record<string, string>>>({});
 
 /** An address with its mark, by its name when one is known (the full address in the tooltip), otherwise shortened. */
+/** A place in a verified contract's sources, opened on the contract's page; without an address on the page shown. */
+export function SourceLink({ at, address }: { at: SourceLine; address?: string }) {
+  const query = `?source=${encodeURIComponent(at.path)}&line=${at.line}`;
+  return (
+    <Link to={address ? `/address/${address}${query}` : query} className="mono" title={`${at.path}, line ${at.line}`}>
+      {at.path.split('/').at(-1)}:{at.line}
+    </Link>
+  );
+}
+
 export function AddressLink({ address, current }: { address: string; current?: string }) {
   const name = useContext(LabelsContext)[address];
   if (address === ZERO_ADDRESS && !name) return <span className="muted" title={address}>zero address</span>;

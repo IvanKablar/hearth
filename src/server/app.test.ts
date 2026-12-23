@@ -10,13 +10,15 @@ import type {
   DevTransaction,
   EvmAccount,
   EvmCallFrame,
-  EvmLog
+  EvmLog,
+  EvmStep
 } from '../core/index.ts';
 import { ANVIL_CAPABILITIES } from '../families/evm/adapters/anvil/anvil-adapter.ts';
 import { tokenTransfersOf } from '../families/evm/token-transfers.ts';
 import { parseArtifact } from '../families/evm/verification.ts';
 import { EvmVerifier } from '../families/evm/verifier.ts';
 import { MemoryStorage } from '../storage/memory/memory-storage.ts';
+import type { SourceLines } from '../families/evm/source-lines.ts';
 import { createApp, type AppDeps } from './app.ts';
 import { LiveHub } from './live.ts';
 
@@ -108,9 +110,12 @@ interface Options {
   devSnapshots?: boolean;
   storageAt?: (address: string, slot: bigint) => Promise<string>;
   sources?: AppDeps['sources'];
+  sourceLines?: AppDeps['sourceLines'];
+  steps?: (hash: string) => Promise<readonly EvmStep[] | null>;
+  stepsOfCall?: (request: CallRequest) => Promise<readonly EvmStep[]>;
 }
 
-function setup({ account, trace = null, traces = true, chainEvents = true, call, traceCall, callsAtOtherTimes = true, dev, block: blockOf, devToken, devSnapshots, storageAt, sources }: Options = {}) {
+function setup({ account, trace = null, traces = true, chainEvents = true, call, traceCall, callsAtOtherTimes = true, dev, block: blockOf, devToken, devSnapshots, storageAt, sources, sourceLines, steps, stepsOfCall }: Options = {}) {
   const adapter: ChainAdapter = {
     chain,
     capabilities: { ...ANVIL_CAPABILITIES, traces, chainEvents },
@@ -125,10 +130,12 @@ function setup({ account, trace = null, traces = true, chainEvents = true, call,
     traceCall: traceCall ?? (async () => Promise.reject(new Error('no trace'))),
     callsAtOtherTimes: async () => callsAtOtherTimes,
     storageAt: storageAt ?? (async () => `0x${'0'.repeat(64)}`),
+    steps: steps ?? (async () => null),
+    stepsOfCall: stepsOfCall ?? (async () => []),
     ...(dev ? { dev } : {})
   };
   const storage = new MemoryStorage();
-  const app = createApp({ chains: [adapter], storage, live: new LiveHub(), devToken, devSnapshots, ...(sources ? { sources } : {}) });
+  const app = createApp({ chains: [adapter], storage, live: new LiveHub(), devToken, devSnapshots, ...(sources ? { sources } : {}), ...(sourceLines ? { sourceLines } : {}) });
   const get = async (path: string) => {
     const response = await app.request(path);
     return { status: response.status, body: (await response.json()) as Record<string, unknown> & unknown[] };
@@ -512,6 +519,29 @@ describe('API for tokens and contracts', () => {
     });
   });
 
+  it('points from called functions and failed frames to their source lines', async () => {
+    const custom = encodeErrorResult({ abi: TOKEN_ABI, errorName: 'NotEnough', args: [1n, 5n] });
+    const transfer = encodeFunctionData({ abi: TOKEN_ABI, functionName: 'transfer', args: [ALICE as `0x${string}`, 5n] });
+    const inner: EvmCallFrame = { type: 'CALL', from: BOB, to: TOKEN, value: 0n, gasUsed: 3000n, input: transfer, output: custom, error: 'execution reverted', calls: [] };
+    const trace: EvmCallFrame = { ...inner, from: ALICE, to: BOB, input: '0x12345678', calls: [inner] };
+    const line = (n: number) => ({ path: 'src/Token.sol', line: n });
+    const lines = {
+      ofFunction: (_selector: string, name: string) => (name === 'transfer' ? line(7) : null),
+      lastLineOf: (steps: readonly EvmStep[]) => (steps.length > 0 ? line(9) : null)
+    } as unknown as SourceLines;
+    const asked: string[] = [];
+    const steps = async (hash: string) => (asked.push(hash), [{ pc: 0, op: 'CALL', depth: 1 }, { pc: 0, op: 'REVERT', depth: 2 }, { pc: 1, op: 'REVERT', depth: 1 }]);
+    const env = setup({ trace, steps, sourceLines: async () => lines });
+    await verify(env, TOKEN, TOKEN_ARTIFACT);
+
+    const { body } = await env.get(`/api/chains/anvil-local/transactions/${hashOf(1n, 'f')}/trace`);
+
+    expect(body).toMatchObject({ trace: { source: null, revertSource: null, calls: [{ source: line(7), revertSource: line(9) }] } });
+    expect(asked).toEqual([hashOf(1n, 'f')]);
+    const functions = (await env.get(`/api/chains/anvil-local/addresses/${TOKEN}/functions`)).body as unknown as { writes: { name: string; source: unknown }[] };
+    expect(functions.writes.find((fn) => fn.name === 'transfer')?.source).toEqual(line(7));
+  });
+
   it('decodes require messages without any ABI and answers 501 without traces', async () => {
     const reason = encodeErrorResult({ abi: parseAbi(['error Error(string)']), errorName: 'Error', args: ['only the minter'] });
     const trace: EvmCallFrame = {
@@ -552,14 +582,14 @@ describe('API for tokens and contracts', () => {
         reads: [
           {
             name: 'balanceOf', signature: 'balanceOf(address)', stateMutability: 'view',
-            inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: 'out0', type: 'uint256' }]
+            inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: 'out0', type: 'uint256' }], source: null
           },
-          { name: 'name', signature: 'name()', stateMutability: 'view', inputs: [], outputs: [{ name: 'out0', type: 'string' }] }
+          { name: 'name', signature: 'name()', stateMutability: 'view', inputs: [], outputs: [{ name: 'out0', type: 'string' }], source: null }
         ],
         writes: [
           {
             name: 'transfer', signature: 'transfer(address,uint256)', stateMutability: 'nonpayable',
-            inputs: [{ name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }], outputs: [{ name: 'out0', type: 'bool' }]
+            inputs: [{ name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }], outputs: [{ name: 'out0', type: 'bool' }], source: null
           }
         ]
       });

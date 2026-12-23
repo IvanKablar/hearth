@@ -4,7 +4,7 @@ import { AsOf, ReadFunctions, WriteFunctions } from '../contract-functions.tsx';
 import { DateActionsContext, type DateActions } from '../date-value.tsx';
 import { inputValueOf } from '../dates.ts';
 import { AddressLink, BlockLink, ether, EventDetails, LabelsContext, tokenAmount, TokenLink, TxLink, unixOf, Value, Verified } from '../format.tsx';
-import { Link } from '../router.tsx';
+import { Link, useQuery } from '../router.tsx';
 import { TransactionTable } from '../transaction-table.tsx';
 import { TransferTable } from '../transfer-table.tsx';
 import { AddressMark } from '../ui/address-mark.tsx';
@@ -92,9 +92,27 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
   const [storageError, setStorageError] = useState('');
   const [sources, setSources] = useState<ContractSources | null>(null);
   const [sourcesError, setSourcesError] = useState('');
+  const query = useQuery();
+  const [focusPath, focusLine] = [query.get('source'), Number(query.get('line'))];
+  // A link to a place in the sources: from a function, a call or a revert.
+  const focus = useMemo(() => (focusPath && focusLine > 0 ? { path: focusPath, line: focusLine } : null), [focusPath, focusLine]);
   const name = useContext(LabelsContext)[address.toLowerCase()];
   const base = `/api/chains/${chain.id}/addresses/${address}`;
   const verified = details?.contract?.address ?? null;
+
+  const loadSources = () => {
+    setSourcesError('');
+    getJson<ContractSources>(`${base}/sources`)
+      .then(setSources)
+      .catch((e: unknown) => setSourcesError(messageOf(e)));
+  };
+
+  useEffect(() => {
+    if (!focus || !verified) return;
+    if (!sources) loadSources();
+    document.getElementById('source')?.scrollIntoView();
+    // Once per place linked to; the sources stay loaded.
+  }, [focus, verified]);
 
   useEffect(() => {
     setFunctions(null);
@@ -264,19 +282,10 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
         <section>
           <h2 id="source">Source</h2>
           {sources ? (
-            <SourceView sources={sources} />
+            <SourceView sources={sources} focus={focus} />
           ) : (
             <>
-              <button
-                type="button"
-                className="quiet"
-                onClick={() => {
-                  setSourcesError('');
-                  getJson<ContractSources>(`${base}/sources`)
-                    .then(setSources)
-                    .catch((e: unknown) => setSourcesError(messageOf(e)));
-                }}
-              >
+              <button type="button" className="quiet" onClick={loadSources}>
                 Show the source code
               </button>
               {sourcesError && <p className="error">{sourcesError}</p>}

@@ -1,15 +1,22 @@
 import { useEffect, useState } from 'react';
 import { getJson, type CallFrame, type Chain } from './api.ts';
-import { AddressLink, Arguments, ether } from './format.tsx';
+import { AddressLink, Arguments, ether, SourceLink } from './format.tsx';
 import styles from './trace.module.css';
 
 /** Why the call failed, decoded when possible. */
 export function RevertReason({ frame }: { frame: CallFrame }) {
   if (!frame.error) return null;
+  const where = frame.revertSource && frame.to && (
+    <span className="muted">
+      {' '}
+      at <SourceLink at={frame.revertSource} address={frame.to} />
+    </span>
+  );
   if (!frame.revert) {
     return (
       <div className={styles['revert']}>
         <strong>{frame.error}</strong>
+        {where}
         {frame.output && frame.output !== '0x' && <span className="mono muted"> {frame.output.slice(0, 74)}…</span>}
       </div>
     );
@@ -18,6 +25,7 @@ export function RevertReason({ frame }: { frame: CallFrame }) {
   return (
     <div className={styles['revert']}>
       <strong>{typeof message === 'string' ? `“${message}”` : frame.revert.signature}</strong>
+      {where}
       {typeof message !== 'string' && frame.revert.args.length > 0 && <Arguments decoded={frame.revert} />}
     </div>
   );
@@ -35,6 +43,12 @@ function Frame({ frame }: { frame: CallFrame }) {
         {frame.to ? <AddressLink address={frame.to} /> : <span className="muted">new contract</span>}
         {frame.contract && <span className="muted"> {frame.contract}</span>}
         {callName && <span className="mono">.{callName}()</span>}
+        {frame.source && frame.to && (
+          <span className="muted">
+            {' '}
+            · <SourceLink at={frame.source} address={frame.to} />
+          </span>
+        )}
         {frame.value !== '0' && <span className="num"> · {ether(frame.value)}</span>}
         <span className="muted num"> · {BigInt(frame.gasUsed).toLocaleString()} gas</span>
       </div>

@@ -96,9 +96,11 @@
   padding-right: var(--space-4);
 }
 
-/* A line someone links to, e.g. #L42. */
-.line:target {
+/* A line someone links to, e.g. #L42, or that a link from a function or a revert opened. */
+.line:target,
+.marked {
   background: var(--action-soft);
+  box-shadow: inset 3px 0 var(--action);
 }
 
 .gutter {

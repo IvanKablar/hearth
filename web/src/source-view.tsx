@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import type { ContractSources } from './api.ts';
+import { useEffect, useMemo, useState } from 'react';
+import type { ContractSources, SourceLine } from './api.ts';
 import { highlight } from './solidity.ts';
 import styles from './source-view.module.css';
 import { Copy } from './ui/copy.tsx';
@@ -39,15 +39,15 @@ function treeOf(paths: readonly string[]): Folder {
   return compact(root);
 }
 
-function FolderList({ folder, selected, main, onSelect }: { folder: Folder; selected: string; main: string; onSelect: (path: string) => void }) {
+function FolderList({ folder, selected, opened, onSelect }: { folder: Folder; selected: string; opened: string[]; onSelect: (path: string) => void }) {
   return (
     <ul className={styles['tree']}>
       {folder.folders.map((sub) => (
         <li key={sub.path}>
-          {/* Opened at first only on the way to the contract's own file; afterwards as the reader leaves it. */}
-          <details open={main.startsWith(`${sub.path}/`) || undefined}>
+          {/* Opened at first only on the way to the files shown; afterwards as the reader leaves it. */}
+          <details open={opened.some((path) => path.startsWith(`${sub.path}/`)) || undefined}>
             <summary>{sub.name}</summary>
-            <FolderList folder={sub} selected={selected} main={main} onSelect={onSelect} />
+            <FolderList folder={sub} selected={selected} opened={opened} onSelect={onSelect} />
           </details>
         </li>
       ))}
@@ -55,7 +55,7 @@ function FolderList({ folder, selected, main, onSelect }: { folder: Folder; sele
         <li key={path}>
           <button type="button" className={styles['file']} aria-current={path === selected ? 'true' : undefined} onClick={() => onSelect(path)}>
             <span>{path.split('/').at(-1)}</span>
-            {path === main && <span className="tag">contract</span>}
+            {path === opened[0] && <span className="tag">contract</span>}
           </button>
         </li>
       ))}
@@ -63,20 +63,32 @@ function FolderList({ folder, selected, main, onSelect }: { folder: Folder; sele
   );
 }
 
-/** The sources of a verified contract: the files as a tree, the chosen one with line numbers and colours. */
-export function SourceView({ sources }: { sources: ContractSources }) {
+/**
+ * The sources of a verified contract: the files as a tree, the chosen one with line numbers and colours.
+ * `focus` opens a file at a line and marks it, e.g. where a function is defined or a call reverted.
+ */
+export function SourceView({ sources, focus }: { sources: ContractSources; focus?: SourceLine | null }) {
   const { files, main, missing } = sources;
-  const [selected, setSelected] = useState(files.some((file) => file.path === main) ? main : (files[0]?.path ?? ''));
+  const has = (path: string | undefined) => files.some((file) => file.path === path);
+  const [selected, setSelected] = useState(has(focus?.path) ? focus!.path : has(main) ? main : (files[0]?.path ?? ''));
   const tree = useMemo(() => treeOf(files.map((file) => file.path)), [files]);
   const file = files.find((candidate) => candidate.path === selected);
   const lines = useMemo(() => (file ? highlight(file.content) : []), [file]);
+  const marked = focus && focus.path === selected ? focus.line : null;
+
+  useEffect(() => {
+    if (focus && files.some((candidate) => candidate.path === focus.path)) setSelected(focus.path);
+  }, [focus, files]);
+  useEffect(() => {
+    if (marked) document.getElementById(`L${marked}`)?.scrollIntoView({ block: 'center' });
+  }, [marked, selected]);
 
   return (
     <>
       {file ? (
         <div className={styles['view']}>
           <nav className={styles['files']} aria-label="Source files">
-            <FolderList folder={tree} selected={selected} main={main} onSelect={setSelected} />
+            <FolderList folder={tree} selected={selected} opened={[main, ...(focus ? [focus.path] : [])]} onSelect={setSelected} />
           </nav>
           <div className={styles['code']}>
             <div className={styles['head']}>
@@ -87,7 +99,7 @@ export function SourceView({ sources }: { sources: ContractSources }) {
             <pre className={styles['lines']}>
               <code>
                 {lines.map((tokens, index) => (
-                  <span key={index} id={`L${index + 1}`} className={styles['line']}>
+                  <span key={index} id={`L${index + 1}`} className={index + 1 === marked ? `${styles['line']} ${styles['marked']}` : styles['line']}>
                     <span className={styles['gutter']} aria-hidden="true">
                       {index + 1}
                     </span>

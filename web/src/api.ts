@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 export interface Chain {
   id: string;
   name: string;
-  capabilities: { devControls: boolean; traces: boolean; blockTraces: boolean; chainEvents: boolean; finality: string[]; reorgs: boolean; resets: boolean };
+  capabilities: { devControls: boolean; traces: boolean; blockTraces: boolean; chainEvents: boolean; opcodeTraces: boolean; finality: string[]; reorgs: boolean; resets: boolean };
 }
 
 /** The dev chain now, and the waypoints to go back to (the chain right before each time jump). */
@@ -103,6 +103,10 @@ export interface CallFrame {
   contract: string | null;
   call: Decoded | null;
   revert: Decoded | null;
+  /** Where the called function is defined. */
+  source?: SourceLine | null;
+  /** The line a failed frame stopped at. */
+  revertSource?: SourceLine | null;
   calls: CallFrame[];
 }
 
@@ -212,12 +216,20 @@ export interface TokenBalances {
 }
 
 /** A function of a verified contract; `signature` tells overloads apart. */
+/** A place in a verified contract's sources. */
+export interface SourceLine {
+  path: string;
+  line: number;
+}
+
 export interface ContractFunction {
   name: string;
   signature: string;
   stateMutability: 'pure' | 'view' | 'nonpayable' | 'payable';
   inputs: { name: string; type: string }[];
   outputs: { name: string; type: string }[];
+  /** Where it is defined, when the build left a source map. */
+  source?: SourceLine | null;
 }
 
 export interface ContractFunctions {

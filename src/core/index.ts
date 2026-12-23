@@ -13,6 +13,7 @@ import type {
   EvmEmittedEvent,
   EvmFunctionGas,
   EvmLog,
+  EvmStep,
   EvmTimedLog,
   EvmTokenBalance,
   EvmTokenHolder,
@@ -46,6 +47,11 @@ export interface ChainCapabilities {
    * to be read, and finding out which contracts emitted what would search all its logs.
    */
   readonly chainEvents: boolean;
+  /**
+   * The steps of a transaction or call on opcode level, for the source line a revert came from. Cheap on a local
+   * node; on public chains a long transaction gives megabytes, so it stays off there by default.
+   */
+  readonly opcodeTraces: boolean;
   /** Finality levels the chain reports, e.g. `finalized`; empty when it has none. */
   readonly finality: readonly string[];
   /** Blocks can be replaced by a reorg. */
@@ -173,6 +179,10 @@ export interface ChainAdapter {
   call(request: CallRequest): Promise<CallResult>;
   /** The call tree of such a call; only when `capabilities.traces` is set. */
   traceCall(request: CallRequest): Promise<EvmCallFrame>;
+  /** The opcode steps of a transaction; only when `capabilities.opcodeTraces` is set. Null when the node gives none. */
+  steps(hash: string): Promise<readonly EvmStep[] | null>;
+  /** The opcode steps of a call against the latest state; only when `capabilities.opcodeTraces` is set. */
+  stepsOfCall(request: CallRequest): Promise<readonly EvmStep[]>;
   /** Whether the node really uses `timestamp`: some ignore it and would answer as of now. */
   callsAtOtherTimes(): Promise<boolean>;
   /** The 32-byte word in a storage slot of the address now, as hex. */

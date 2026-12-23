@@ -6,9 +6,11 @@ import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import type {
   ChainAdapter,
+  EvmArtifact,
   EvmCallFrame,
   EvmLog,
   EvmSources,
+  EvmStep,
   EvmTransaction,
   EvmVerifiedContract,
   LogPosition,
@@ -16,8 +18,9 @@ import type {
   TransactionPosition,
   TransferPosition
 } from '../core/index.ts';
-import { ArgumentError, contractFunctions, decodeResult, encodeCall, findFunction } from '../families/evm/contract-io.ts';
+import { ArgumentError, contractFunctions, decodeResult, encodeCall, findFunction, type ContractFunction } from '../families/evm/contract-io.ts';
 import { decodeCall, decodeLog, decodeRevert, eventsByTopic, signatureOf } from '../families/evm/decode.ts';
+import { stepsByFrame, type SourceLines } from '../families/evm/source-lines.ts';
 import { readStorage } from '../families/evm/storage-layout.ts';
 import { parseArtifact } from '../families/evm/verification.ts';
 import { EvmVerifier } from '../families/evm/verifier.ts';
@@ -32,6 +35,8 @@ export interface AppDeps {
   readonly labels?: (chainId: string) => Promise<Readonly<Record<string, string>>>;
   /** The sources of an artifact, from the build it came from; null when they are not at hand. None when left out. */
   readonly sources?: (artifactId: string) => Promise<EvmSources | null>;
+  /** The source lines of an artifact's deployed code, for links from functions and reverts to the code; none when left out. */
+  readonly sourceLines?: (artifact: EvmArtifact) => Promise<SourceLines | null>;
   /** Asked by the browser for page, API and live updates (HTTP Basic Auth, any user name); nothing is asked when left out. */
   readonly password?: string | null;
   /** Token for the dev controls (header `x-hearth-dev-token`); without one they only read. */
@@ -119,7 +124,7 @@ function addressesIn(frame: EvmCallFrame): string[] {
 }
 
 /** The HTTP API. Page, API and live updates share one port. */
-export function createApp({ chains, storage, live, labels, sources, password, devToken, devSnapshots = true }: AppDeps): Hono {
+export function createApp({ chains, storage, live, labels, sources, sourceLines, password, devToken, devSnapshots = true }: AppDeps): Hono {
   const app = new Hono();
   // First of all, so that it covers everything added later, the page's files included.
   if (password) app.use(basicAuth({ realm: 'Hearth', verifyUser: (_name, given) => tokenMatches(password, given) }));
@@ -182,28 +187,50 @@ export function createApp({ chains, storage, live, labels, sources, password, de
     return Object.fromEntries(infos.flatMap((info) => (info ? [[info.address, info]] : [])));
   };
 
-  /** A call tree with contract names, decoded calls and revert reasons, as far as the contracts are verified. */
-  const describedTrace = async (chain: ChainAdapter, trace: EvmCallFrame): Promise<unknown> => {
+  /** The source lines of a verified contract's code, when its build left them. */
+  const linesOf = async (contract: EvmVerifiedContract | null | undefined): Promise<SourceLines | null> =>
+    contract && sourceLines ? sourceLines(contract.artifact).catch(() => null) : null;
+
+  /**
+   * A call tree with contract names, decoded calls and revert reasons, as far as the contracts are verified,
+   * and with the source lines of the called functions. With the run's opcode steps, a failed frame also
+   * gets the line it stopped at.
+   */
+  const describedTrace = async (chain: ChainAdapter, trace: EvmCallFrame, steps: readonly EvmStep[] | null = null): Promise<unknown> => {
     const verifier = verifiers.get(chain.chain.id)!;
     const contracts = new Map<string, EvmVerifiedContract>();
+    const lines = new Map<string, SourceLines>();
     for (const address of new Set(addressesIn(trace))) {
       const contract = await verifier.verified(address).catch(() => null);
-      if (contract) contracts.set(address, contract);
+      if (!contract) continue;
+      contracts.set(address, contract);
+      const found = await linesOf(contract);
+      if (found) lines.set(address, found);
     }
     const allAbis = [...contracts.values()].map((contract) => contract.artifact.abi);
+    const stepsOf = steps ? stepsByFrame(trace, steps) : new Map<EvmCallFrame, readonly EvmStep[]>();
     const describe = (frame: EvmCallFrame): unknown => {
       const own = frame.to ? contracts.get(frame.to) : undefined;
+      const call = own ? decodeCall(frame.input, own.artifact.abi) : null;
+      // A creation runs its constructor code, which the deployed code's source map does not describe.
+      const code = frame.to && !frame.type.startsWith('CREATE') ? lines.get(frame.to) : undefined;
+      const ownSteps = stepsOf.get(frame);
       return {
         ...frame,
         contract: own ? own.artifact.name : null,
-        call: own ? decodeCall(frame.input, own.artifact.abi) : null,
+        call,
+        source: code && call ? code.ofFunction(frame.input.slice(0, 10), call.name) : null,
         // An inner contract's error travels up unchanged, so every known ABI may explain it.
         revert: frame.error ? decodeRevert(frame.output, own ? [own.artifact.abi, ...allAbis] : allAbis) : null,
+        revertSource: frame.error && code && ownSteps ? code.lastLineOf(ownSteps) : null,
         calls: frame.calls.map(describe)
       };
     };
     return describe(trace);
   };
+
+  /** Whether a frame of the tree failed: then the opcode steps can tell where. */
+  const failedIn = (frame: EvmCallFrame): boolean => Boolean(frame.error) || frame.calls.some(failedIn);
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
 
@@ -281,7 +308,8 @@ export function createApp({ chains, storage, live, labels, sources, password, de
     if (!HASH.test(hash)) return c.json({ error: `${hash} is not a transaction hash` }, 400);
     const trace = await chain.trace(hash);
     if (!trace) return notFound(c, `Trace of ${hash}`);
-    return c.json(plain({ trace: await describedTrace(chain, trace) }));
+    const steps = chain.capabilities.opcodeTraces && failedIn(trace) ? await chain.steps(hash).catch(() => null) : null;
+    return c.json(plain({ trace: await describedTrace(chain, trace, steps) }));
   });
 
   // An address: its current state, read live from the node, its contract and its transactions page by page.
@@ -427,7 +455,15 @@ export function createApp({ chains, storage, live, labels, sources, password, de
     if (!ADDRESS.test(address)) return notAnAddress(c, address);
     const contract = await verifiers.get(chain.chain.id)!.verified(address).catch(() => null);
     if (!contract) return notFound(c, `Verified contract ${address}`);
-    return c.json(contractFunctions(contract.artifact.abi));
+    const { abi } = contract.artifact;
+    const lines = await linesOf(contract);
+    // Each function with the line it is defined at, where the build left its source map.
+    const withSource = (fn: ContractFunction) => {
+      const found = lines ? findFunction(abi, fn.signature) : null;
+      return { ...fn, source: found ? lines!.ofFunction(toFunctionSelector(found), found.name) : null };
+    };
+    const { reads: readable, writes } = contractFunctions(abi);
+    return c.json({ reads: readable.map(withSource), writes: writes.map(withSource) });
   });
 
   /** The `timestamp` of a request, or the answer that refuses it; undefined means now. */
@@ -624,13 +660,15 @@ export function createApp({ chains, storage, live, labels, sources, password, de
       if (refused) return refused;
 
       let trace;
+      const request = { ...call.transaction, ...(timestamp === undefined ? {} : { timestamp }) };
       try {
-        trace = await chain.traceCall({ ...call.transaction, ...(timestamp === undefined ? {} : { timestamp }) });
+        trace = await chain.traceCall(request);
       } catch (error) {
         return c.json({ error: error instanceof Error ? error.message : String(error) }, 502);
       }
       const outputs = trace.error ? [] : decodeResult(call.fn, trace.output ?? '0x');
-      return c.json(plain({ success: !trace.error, outputs, trace: await describedTrace(chain, trace) }));
+      const steps = chain.capabilities.opcodeTraces && failedIn(trace) ? await chain.stepsOfCall(request).catch(() => null) : null;
+      return c.json(plain({ success: !trace.error, outputs, trace: await describedTrace(chain, trace, steps) }));
     }
   );
 

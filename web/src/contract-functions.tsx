@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { parseEther } from 'viem';
 import { ApiError, getJson, postDev, postJson, type Chain, type ContractFunction, type Decoded, type ReadResult, type TestRun } from './api.ts';
 import styles from './contract-functions.module.css';
-import { Arguments, time, TxLink } from './format.tsx';
+import { Arguments, SourceLink, time, TxLink } from './format.tsx';
 import { CallTree, RevertReason } from './trace.tsx';
 import traceStyles from './trace.module.css';
 
@@ -116,6 +116,12 @@ export function FunctionForm({
           {fn.outputs.length > 0 && ` → ${fn.outputs.map((output) => output.type).join(', ')}`}
         </span>
         {fn.stateMutability === 'payable' && <span className="tag">payable</span>}
+        {fn.source && (
+          <span className="muted">
+            {' '}
+            · <SourceLink at={fn.source} />
+          </span>
+        )}
       </summary>
       <div className={styles['body']}>
         <form

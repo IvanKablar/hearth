@@ -10,6 +10,7 @@ import type {
   EvmAccount,
   EvmCallFrame,
   EvmLog,
+  EvmStep,
   EvmTokenInfo,
   EvmTransaction
 } from '../../core/index.ts';
@@ -72,6 +73,14 @@ const callObject = ({ to, data, from, value }: CallRequest) => ({
   ...(from ? { from } : {}),
   ...(value ? { value: quantity(value) } : {})
 });
+
+/** The struct logger without stack, storage and memory: only where each step was and how deep. */
+const STEP_TRACER = { disableStack: true, disableStorage: true, enableMemory: false, enableReturnData: false };
+
+const stepsOf = (raw: unknown): EvmStep[] => {
+  const logs = (raw as { structLogs?: { pc: number; op: string; depth: number }[] } | null)?.structLogs ?? [];
+  return logs.map(({ pc, op, depth }) => ({ pc, op, depth }));
+};
 
 const frameOf = (raw: RawFrame): EvmCallFrame => ({
   type: raw.type,
@@ -201,6 +210,29 @@ export class EvmAdapter implements ChainAdapter {
       // E.g. a sender without the ether it wants to send: the node refuses before anything runs.
       throw new Error(nodeMessage(error), { cause: error });
     }
+  }
+
+  async steps(hash: string): Promise<EvmStep[] | null> {
+    const steps = stepsOf(await this.request('debug_traceTransaction', [hash, STEP_TRACER]).catch(() => null));
+    if (steps.length > 0) return steps;
+    // Anvil keeps the steps of mined transactions only when started with --steps-tracing. Otherwise the
+    // transaction runs again as a call on the state before its block: the same run when it came first in it.
+    const tx = (await this.request('eth_getTransactionByHash', [hash])) as {
+      from: string; to: string | null; input: string; value: string; gas: string; blockNumber: string | null; transactionIndex: string | null;
+    } | null;
+    if (!tx?.to || !tx.blockNumber || BigInt(tx.transactionIndex ?? '0x1') !== 0n) return null;
+    const block = (await this.request('eth_getBlockByNumber', [tx.blockNumber, false])) as { timestamp: string } | null;
+    if (!block) return null;
+    const call = { from: tx.from, to: tx.to, data: tx.input, value: tx.value, gas: tx.gas };
+    const before = quantity(BigInt(tx.blockNumber) - 1n);
+    const options = { ...STEP_TRACER, blockOverrides: { number: tx.blockNumber, time: block.timestamp } };
+    const replayed = stepsOf(await this.request('debug_traceCall', [call, before, options]).catch(() => null));
+    return replayed.length > 0 ? replayed : null;
+  }
+
+  async stepsOfCall(request: CallRequest): Promise<EvmStep[]> {
+    const at = request.timestamp === undefined ? {} : { blockOverrides: { time: quantity(BigInt(request.timestamp)) } };
+    return stepsOf(await this.request('debug_traceCall', [callObject(request), 'latest', { ...STEP_TRACER, ...at }]));
   }
 
   async callsAtOtherTimes(): Promise<boolean> {

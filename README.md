@@ -131,6 +131,16 @@ line). Hearth takes them from the build, nothing is compiled or fetched:
 Files that cannot be shown are listed with the reason (changed since the build, not found, build info gone). An
 uploaded artifact brings no sources.
 
+With the build's source map, Hearth points from what happened to where it is written:
+
+- Every function of a verified contract links to the line it is defined at, a public variable's getter to its
+  declaration; so does every call in a call tree. The dispatcher's jump for the selector gives the place.
+- A failed call, in a transaction or a test run, links to the line it stopped at: the revert, or for an error passed
+  up from an inner call, the call that failed. This takes the run's steps on opcode level (`opcodeTraces`), which
+  costs nothing on Anvil. Anvil keeps the steps of mined transactions only when started with `--steps-tracing`;
+  otherwise Hearth runs the transaction again as a call on the state before its block, which is the same run when
+  it came first in its block. Where that run does not match the call tree, no line is shown.
+
 
 ### Read contract
 

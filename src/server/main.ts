@@ -71,6 +71,7 @@ const app = createApp({
   live,
   labels: () => labelFiles.current(),
   sources: (artifactId) => artifacts.sourcesOf(artifactId),
+  sourceLines: (artifact) => artifacts.sourceLinesOf(artifact),
   password,
   devToken,
   devSnapshots

@@ -200,6 +200,21 @@ export interface EvmArtifact {
   readonly storageLayout: StorageLayout | null;
 }
 
+/** One step of a run on opcode level: where in the code it was, what it did, how deep in calls. */
+export interface EvmStep {
+  readonly pc: number;
+  readonly op: string;
+  /** 1 for the called contract itself, one more for each call below it. */
+  readonly depth: number;
+}
+
+/** A place in a contract's sources. */
+export interface EvmSourceLine {
+  readonly path: string;
+  /** From 1. */
+  readonly line: number;
+}
+
 /** The sources a verified contract was built from, as far as the build left them at hand. */
 export interface EvmSources {
   /** Path of the file that defines the contract. */

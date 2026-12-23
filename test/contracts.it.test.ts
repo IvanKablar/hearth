@@ -13,6 +13,9 @@ import { startAnvil, stopAnvil } from './anvil.ts';
 
 // Builds the test contracts with forge (offline, cached compiler) and runs them on an `anvil` of its own.
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'contracts');
+const SOURCE = readFileSync(join(FIXTURES, 'src', 'HearthTestToken.sol'), 'utf8').split('\n');
+/** The place of the first line of the test contracts that holds `text`. */
+const sourceLine = (text: string) => ({ path: 'src/HearthTestToken.sol', line: SOURCE.findIndex((line) => line.includes(text)) + 1 });
 
 function hasForge(): boolean {
   try {
@@ -96,7 +99,7 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     const directories = new ArtifactDirectories([join(FIXTURES, 'out')], storage);
     await directories.refresh();
     await new EvmVerifier(adapter, storage).verifyCreatedContracts();
-    const app = createApp({ chains: [adapter], storage, live: new LiveHub(), sources: (id) => directories.sourcesOf(id) });
+    const app = createApp({ chains: [adapter], storage, live: new LiveHub(), sources: (id) => directories.sourcesOf(id), sourceLines: (artifact) => directories.sourceLinesOf(artifact) });
     api = async (path) => (await (await app.request(`/api/chains/test${path}`)).json()) as Record<string, unknown>;
     post = async (path, body) => {
       const response = await app.request(`/api/chains/test${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
@@ -196,15 +199,30 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     });
   });
 
-  it('explains a custom error raised in an inner call', async () => {
+  it('explains a custom error raised in an inner call and points to the lines of both frames', async () => {
     expect(await api(`/transactions/${hashes['overspend']}/trace`)).toMatchObject({
       trace: {
         contract: 'HearthTestCaller',
         call: { name: 'overspend' },
+        source: sourceLine('function overspend('),
         revert: { name: 'NotEnough', args: [{ name: 'available', value: '0' }, { name: 'wanted' }] },
-        calls: [{ contract: 'HearthTestToken', call: { name: 'transfer' }, revert: { name: 'NotEnough' } }]
+        revertSource: sourceLine('token.transfer(address(1)'),
+        calls: [
+          {
+            contract: 'HearthTestToken', call: { name: 'transfer' }, source: sourceLine('function transfer('),
+            revert: { name: 'NotEnough' }, revertSource: sourceLine('revert NotEnough(')
+          }
+        ]
       }
     });
+  });
+
+  it('points from each function of a verified contract to its line, a public variable to its declaration', async () => {
+    const { reads, writes } = (await api(`/addresses/${token}/functions`)) as unknown as Record<'reads' | 'writes', { signature: string; source: unknown }[]>;
+    const sourceOf = (signature: string) => [...reads, ...writes].find((fn) => fn.signature === signature)?.source;
+
+    expect(sourceOf('transfer(address,uint256)')).toEqual(sourceLine('function transfer('));
+    expect(sourceOf('totalSupply()')).toEqual(sourceLine('uint256 public totalSupply'));
   });
 
   it('explains a require message', async () => {
@@ -249,7 +267,11 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     const secondsLeft = { signature: 'secondsLeft()', args: [] };
 
     expect((await post(`/addresses/${lock}/test-run`, withdraw)).body).toMatchObject({
-      success: false, trace: { contract: 'HearthTestLock', revert: { name: 'StillLocked', args: [{}, { value: String(unlockTime) }] } }
+      success: false,
+      trace: {
+        contract: 'HearthTestLock', revert: { name: 'StillLocked', args: [{}, { value: String(unlockTime) }] },
+        revertSource: sourceLine('revert StillLocked(')
+      }
     });
     expect((await post(`/addresses/${lock}/test-run`, { ...withdraw, timestamp: unlockTime })).body).toMatchObject({
       success: true, outputs: [{ name: 'amount', value: '1000000000000000000' }], trace: { calls: [{ to: owner, value: '1000000000000000000' }] }
