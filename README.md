@@ -87,6 +87,10 @@ Further guards, always on:
 When others use the same node, e.g. a team's dev chain:
 
 - **Node.js** 24.24.0 or later (the security release of December 2026), e.g. in a container from the `node:24` image.
+- **Container**: the `Dockerfile` builds the server with the web app (`docker build -t hearth .`), as a user without
+  root. Hearth listens on 127.0.0.1, so start it with `--network host`; with `-p` it has to listen on `0.0.0.0` and
+  then needs a password. Tight settings: `--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges
+  --memory 512m --log-opt max-size=10m`.
 - **Read-only** with `HEARTH_READ_ONLY=true`, unless everybody on the chain may move its clock and send as anyone.
 - **Start block** `HEARTH_FIRST_BLOCK=-10000` and `HEARTH_CATCH_UP_SHARE=20`: a long-running chain is not read from its
   first block, and catching up leaves the node to the others most of the time.

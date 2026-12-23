@@ -1,0 +1,8 @@
+# Only what the build needs: no history, no local installs or builds, no secrets.
+.git
+node_modules
+web/dist
+.env
+docs
+test
+*.log
