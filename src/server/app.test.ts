@@ -173,6 +173,14 @@ async function withBlocks(count: number) {
 }
 
 describe('API', () => {
+  it('streams live events unbuffered, also behind nginx', async () => {
+    const response = await setup().app.request('/api/chains/anvil-local/stream');
+
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    expect(response.headers.get('x-accel-buffering')).toBe('no');
+    await response.body?.cancel();
+  });
+
   it('reports its health', async () => {
     expect(await setup().get('/api/health')).toEqual({ status: 200, body: { status: 'ok' } });
   });

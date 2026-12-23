@@ -23,7 +23,7 @@ function wholeNumberIn(name: string, fallback: bigint, negative = false): bigint
 
 // Wiring of the modules. Configuration comes from the environment.
 const port = Number(process.env['HEARTH_PORT'] ?? 7777);
-const { host, password, tls, unencrypted, hostnames } = await accessFrom(process.env, PASSWORD_FILE);
+const { hosts, password, tls, unencrypted, hostnames } = await accessFrom(process.env, PASSWORD_FILE);
 // No changes at all: no dev controls, no writing functions, no uploads, and no token.
 const readOnly = /^(1|true|yes|on)$/i.test(process.env['HEARTH_READ_ONLY']?.trim() ?? '');
 // A block number, or counted back from the head: -1000 for the last thousand blocks.
@@ -130,15 +130,22 @@ if (existsSync('web/dist')) {
 }
 
 const https = tls ? { createServer, serverOptions: tls } : {};
-serve({ fetch: app.fetch, hostname: host, port, ...https }, (info) => {
-  console.log(`Hearth listens on ${tls ? 'https' : 'http'}://${host}:${info.port}, indexing ${anvilRpc}`);
-  if (unencrypted) console.warn('Password and dev token travel unencrypted: set HEARTH_TLS_CERT and HEARTH_TLS_KEY for HTTPS');
-  indexer.start();
-  // Contracts stored before the artifacts came in, and the named ones.
-  verifyLater(async () => {
-    const count = (await verifier.verifyCreatedContracts()) + (await verifyNamed(true));
-    if (count === 0) return;
-    console.log(`Verified ${count} contracts against the artifacts`);
-    live.publish({ type: 'verified', chainId: anvil.chain.id });
+// One server per address; the indexer starts once, with the first.
+let started = false;
+for (const host of hosts) {
+  serve({ fetch: app.fetch, hostname: host, port, ...https }, (info) => {
+    const shown = host.includes(':') ? `[${host}]` : host;
+    console.log(`Hearth listens on ${tls ? 'https' : 'http'}://${shown}:${info.port}, indexing ${anvilRpc}`);
+    if (started) return;
+    started = true;
+    if (unencrypted) console.warn('Password and dev token travel unencrypted: set HEARTH_TLS_CERT and HEARTH_TLS_KEY for HTTPS');
+    indexer.start();
+    // Contracts stored before the artifacts came in, and the named ones.
+    verifyLater(async () => {
+      const count = (await verifier.verifyCreatedContracts()) + (await verifyNamed(true));
+      if (count === 0) return;
+      console.log(`Verified ${count} contracts against the artifacts`);
+      live.publish({ type: 'verified', chainId: anvil.chain.id });
+    });
   });
-});
+}

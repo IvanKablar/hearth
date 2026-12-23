@@ -951,6 +951,8 @@ export function createApp({
     const chain = chainOf(c);
     if (!chain) return unknownChain(c);
     const id = chain.chain.id;
+    // Behind nginx: without this header it buffers the stream, and new blocks reach the page only in bursts.
+    c.header('X-Accel-Buffering', 'no');
     return streamSSE(c, async (stream) => {
       const unsubscribe = live.subscribe((event) => {
         if (event.chainId !== id) return;

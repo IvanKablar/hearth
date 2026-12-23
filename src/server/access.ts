@@ -13,7 +13,8 @@ const LOCAL_NAMES = ['localhost', '127.0.0.1', '[::1]'];
 
 /** Who reaches Hearth and how. */
 export interface Access {
-  readonly host: string;
+  /** Addresses to listen on, e.g. both loopbacks behind a proxy that reaches `localhost` by IPv4 or IPv6. */
+  readonly hosts: readonly string[];
   /** Asked for every request; none is needed while only this machine reaches Hearth. */
   readonly password: string | null;
   /** Certificate and key in PEM; HTTPS when set. */
@@ -37,8 +38,10 @@ export function hostnameOf(header: string | undefined): string | null {
 
 /** Reads the access settings. Throws rather than opening Hearth to other machines without a password. */
 export async function accessFrom(env: Readonly<Record<string, string | undefined>>, passwordFile: string): Promise<Access> {
-  const host = env['HEARTH_HOST']?.trim() || '127.0.0.1';
-  const open = !THIS_MACHINE.includes(host);
+  const listed = (env['HEARTH_HOST'] ?? '').split(',').map((host) => host.trim()).filter(Boolean);
+  const hosts = listed.length > 0 ? [...new Set(listed)] : ['127.0.0.1'];
+  const open = hosts.some((host) => !THIS_MACHINE.includes(host));
+  const host = hosts.join(',');
 
   const password = env['HEARTH_PASSWORD']?.trim() || (await passwordIn(passwordFile));
   if (open && !password) {
@@ -56,7 +59,7 @@ export async function accessFrom(env: Readonly<Record<string, string | undefined
   const named = (env['HEARTH_HOSTNAMES'] ?? '').split(',').map(hostnameOf).filter((name): name is string => name !== null);
   const hostnames = !open || named.length > 0 ? [...new Set([...LOCAL_NAMES, ...named])] : null;
 
-  return { host, password, tls, unencrypted: open && !tls, hostnames };
+  return { hosts, password, tls, unencrypted: open && !tls, hostnames };
 }
 
 async function passwordIn(file: string): Promise<string | null> {

@@ -38,7 +38,7 @@ Settings of the server, from the environment:
 | Variable | Default | What it does |
 |---|---|---|
 | `HEARTH_PORT` | 7777 | Port of page, API and live updates |
-| `HEARTH_HOST` | 127.0.0.1 | Address to listen on; see "Access from other machines" |
+| `HEARTH_HOST` | 127.0.0.1 | Addresses to listen on, comma-separated, e.g. `127.0.0.1,::1` behind a proxy that reaches `localhost` by IPv4 or IPv6; see "Access from other machines" |
 | `HEARTH_HOSTNAMES` | none | Further host names Hearth answers to, comma-separated (IPv6 in brackets) |
 | `HEARTH_PASSWORD` | none | Password for other machines; or in `~/.hearth/password` |
 | `HEARTH_TLS_CERT`, `HEARTH_TLS_KEY` | none | PEM files for HTTPS |

@@ -26,7 +26,7 @@ describe('accessFrom', () => {
 
   it('needs no password while only this machine reaches Hearth', async () => {
     expect(await accessFrom({}, file)).toEqual({
-      host: '127.0.0.1', password: null, tls: null, unencrypted: false, hostnames: ['localhost', '127.0.0.1', '[::1]']
+      hosts: ['127.0.0.1'], password: null, tls: null, unencrypted: false, hostnames: ['localhost', '127.0.0.1', '[::1]']
     });
   });
 
@@ -35,6 +35,11 @@ describe('accessFrom', () => {
     expect((await accessFrom(named, file)).hostnames).toEqual(['localhost', '127.0.0.1', '[::1]', 'hearth.example', '[fd00::1]']);
     expect((await accessFrom({ HEARTH_HOST: '0.0.0.0', HEARTH_PASSWORD: 'secret' }, file)).hostnames).toBeNull();
     expect((await accessFrom({ HEARTH_HOST: '0.0.0.0', HEARTH_PASSWORD: 'secret', ...named }, file)).hostnames).toContain('hearth.example');
+  });
+
+  it('listens on several addresses, e.g. both loopbacks; one address beyond this machine opens it', async () => {
+    expect(await accessFrom({ HEARTH_HOST: '127.0.0.1, ::1' }, file)).toMatchObject({ hosts: ['127.0.0.1', '::1'], password: null, unencrypted: false });
+    await expect(accessFrom({ HEARTH_HOST: '127.0.0.1,0.0.0.0' }, file)).rejects.toThrow('HEARTH_HOST=127.0.0.1,0.0.0.0 lets other machines in');
   });
 
   it('refuses to let other machines in without a password', async () => {
