@@ -217,11 +217,18 @@ export class EvmVerifier {
 
   /** Tries every contract created on the chain that is not verified yet, e.g. after new artifacts came in; returns how many it verified. */
   async verifyCreatedContracts(): Promise<number> {
-    const chainId = this.adapter.chain.id;
-    const created = await this.storage.createdContracts(chainId);
-    const known = new Set((await this.storage.verifiedContracts(chainId, created)).map((contract) => contract.address));
+    return this.verifyAddresses(await this.storage.createdContracts(this.adapter.chain.id));
+  }
+
+  /**
+   * Tries the addresses that are not verified yet, e.g. named ones whose creation lies before the first indexed block;
+   * addresses without code are skipped. Returns how many it verified.
+   */
+  async verifyAddresses(addresses: readonly string[]): Promise<number> {
+    const wanted = [...new Set(addresses.map((address) => address.toLowerCase()))];
+    const known = new Set((await this.storage.verifiedContracts(this.adapter.chain.id, wanted)).map((contract) => contract.address));
     let verified = 0;
-    for (const address of created) {
+    for (const address of wanted) {
       if (!known.has(address) && (await this.verify(address))) verified++;
     }
     return verified;

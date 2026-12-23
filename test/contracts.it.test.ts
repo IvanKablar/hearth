@@ -126,6 +126,22 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     );
   });
 
+  it('verifies addresses whose creation it never read, as named ones before the start block, and skips those without code', async () => {
+    // Nothing indexed, only the artifacts known: as when the contracts were deployed before the first indexed block.
+    const fresh = new MemoryStorage();
+    await new ArtifactDirectories([join(FIXTURES, 'out')], fresh).refresh();
+    const verifier = new EvmVerifier(adapter, fresh);
+
+    expect(await verifier.verifyAddresses([token, caller, accounts[0]!])).toBe(2);
+    expect((await fresh.verifiedContracts('test')).map(({ address, artifact }) => [address, artifact.name]).sort()).toEqual(
+      [
+        [token, 'HearthTestToken'],
+        [caller, 'HearthTestCaller']
+      ].sort()
+    );
+    expect(await verifier.verifyAddresses([token, caller])).toBe(0);
+  });
+
   it('names the factory as creator of the tokens it created', async () => {
     expect(await api(`/addresses/${created[0]}`)).toMatchObject({
       creation: { creator: factory, direct: false, transactionHash: hashes['create'] },

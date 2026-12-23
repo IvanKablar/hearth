@@ -56,10 +56,23 @@ const anvil = new AnvilAdapter('anvil-local', anvilRpc, { callGas });
 const live = new LiveHub();
 const verifier = new EvmVerifier(anvil, storage);
 
+const labelFiles = new LabelFiles(labelPaths);
+const names = Object.keys(await labelFiles.current()).length;
+if (labelPaths.length > 0) console.log(`Labels: ${names} names from ${labelPaths.join(', ')}`);
+
 // Verification steps run one after the other, so the artifacts are never read twice at the same time.
 let verification = Promise.resolve();
 const verifyLater = (step: () => Promise<void>) => {
   verification = verification.then(step).catch((error: unknown) => console.error(`Verification: ${String(error)}`));
+};
+// Named addresses are the contracts people look for first, and their creation may lie before the first indexed block.
+// They are tried at start, when a label file changed and when new artifacts came in.
+let triedNames: Readonly<Record<string, string>> | null = null;
+const verifyNamed = async (again: boolean): Promise<number> => {
+  const current = await labelFiles.current();
+  if (!again && current === triedNames) return 0;
+  triedNames = current;
+  return verifier.verifyAddresses(Object.keys(current));
 };
 
 const indexer = new Indexer(anvil, storage, (event) => {
@@ -69,14 +82,11 @@ const indexer = new Indexer(anvil, storage, (event) => {
     // New contracts often come with a new build: then every contract not verified yet gets another try.
     const read = await artifacts.refresh();
     logArtifacts(read);
-    const count = read.length > 0 ? await verifier.verifyCreatedContracts() : await verifier.verifyCreatedIn(event.blocks);
+    const created = read.length > 0 ? await verifier.verifyCreatedContracts() : await verifier.verifyCreatedIn(event.blocks);
+    const count = created + (await verifyNamed(read.length > 0));
     if (count > 0) live.publish({ type: 'verified', chainId: anvil.chain.id });
   });
 }, { firstBlock, catchUpShare });
-
-const labelFiles = new LabelFiles(labelPaths);
-const names = Object.keys(await labelFiles.current()).length;
-if (labelPaths.length > 0) console.log(`Labels: ${names} names from ${labelPaths.join(', ')}`);
 
 
 // Protects every change (time travel, mining, balances, sending as any address, uploads): one token per user, kept in a file.
@@ -124,9 +134,9 @@ serve({ fetch: app.fetch, hostname: host, port, ...https }, (info) => {
   console.log(`Hearth listens on ${tls ? 'https' : 'http'}://${host}:${info.port}, indexing ${anvilRpc}`);
   if (unencrypted) console.warn('Password and dev token travel unencrypted: set HEARTH_TLS_CERT and HEARTH_TLS_KEY for HTTPS');
   indexer.start();
-  // Contracts stored before the artifacts came in.
+  // Contracts stored before the artifacts came in, and the named ones.
   verifyLater(async () => {
-    const count = await verifier.verifyCreatedContracts();
+    const count = (await verifier.verifyCreatedContracts()) + (await verifyNamed(true));
     if (count === 0) return;
     console.log(`Verified ${count} contracts against the artifacts`);
     live.publish({ type: 'verified', chainId: anvil.chain.id });

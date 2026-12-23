@@ -171,6 +171,10 @@ With a verified contract, calls, logs
 and errors are decoded with its ABI; well-known token events are decoded without one. After a chain reset the
 verifications are forgotten (Anvil reuses addresses), the artifacts stay.
 
+Contracts created before the first indexed block (`HEARTH_FIRST_BLOCK`) are verified when their page is opened.
+Named addresses (`HEARTH_LABELS`) are tried at start and whenever a label file or the artifacts change, so they are
+listed without being opened.
+
 ### Source code
 
 A verified contract's page shows the sources it was built from, as a file tree with line numbers (`#L42` marks a
