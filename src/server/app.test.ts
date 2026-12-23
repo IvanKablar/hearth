@@ -106,7 +106,12 @@ interface Options {
   callsAtOtherTimes?: boolean;
   dev?: DevControls;
   block?: (number: bigint) => Promise<BlockHeader | null>;
+  /** The dev token; `TEST_TOKEN` unless set or read-only. */
   devToken?: string;
+  readOnly?: boolean;
+  hostnames?: readonly string[] | null;
+  traceGas?: bigint;
+  onChange?: (change: string) => void;
   devSnapshots?: boolean;
   storageAt?: (address: string, slot: bigint) => Promise<string>;
   sources?: AppDeps['sources'];
@@ -115,7 +120,14 @@ interface Options {
   stepsOfCall?: (request: CallRequest) => Promise<readonly EvmStep[]>;
 }
 
-function setup({ account, trace = null, traces = true, chainEvents = true, call, traceCall, callsAtOtherTimes = true, dev, block: blockOf, devToken, devSnapshots, storageAt, sources, sourceLines, steps, stepsOfCall }: Options = {}) {
+/** The token Hearth runs with in these tests unless they set another or run read-only. */
+const TEST_TOKEN = 'test-token';
+
+function setup({
+  account, trace = null, traces = true, chainEvents = true, call, traceCall, callsAtOtherTimes = true, dev, block: blockOf, devToken, readOnly = false,
+  hostnames, traceGas, onChange, devSnapshots, storageAt, sources, sourceLines, steps, stepsOfCall
+}: Options = {}) {
+  const token = readOnly ? undefined : (devToken ?? TEST_TOKEN);
   const adapter: ChainAdapter = {
     chain,
     capabilities: { ...ANVIL_CAPABILITIES, traces, chainEvents },
@@ -135,7 +147,11 @@ function setup({ account, trace = null, traces = true, chainEvents = true, call,
     ...(dev ? { dev } : {})
   };
   const storage = new MemoryStorage();
-  const app = createApp({ chains: [adapter], storage, live: new LiveHub(), devToken, devSnapshots, ...(sources ? { sources } : {}), ...(sourceLines ? { sourceLines } : {}) });
+  const app = createApp({
+    chains: [adapter], storage, live: new LiveHub(), devToken: token, devSnapshots, hostnames, ...(traceGas === undefined ? {} : { traceGas }),
+    ...(onChange ? { onChange } : {}),
+    ...(sources ? { sources } : {}), ...(sourceLines ? { sourceLines } : {})
+  });
   const get = async (path: string) => {
     const response = await app.request(path);
     return { status: response.status, body: (await response.json()) as Record<string, unknown> & unknown[] };
@@ -144,7 +160,10 @@ function setup({ account, trace = null, traces = true, chainEvents = true, call,
     const response = await app.request(path, { method: 'POST', body, headers: { 'content-type': 'application/json', ...headers } });
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   };
-  return { adapter, storage, get, post };
+  /** An artifact upload, a change: with the token Hearth runs with. */
+  const upload = (address: string, body: string) =>
+    post(`/api/chains/anvil-local/contracts/${address}/verification`, body, { 'x-hearth-dev-token': token ?? '' });
+  return { app, adapter, storage, get, post, upload };
 }
 
 async function withBlocks(count: number) {
@@ -184,7 +203,8 @@ describe('API', () => {
   });
 
   it('lists the chains with their capabilities', async () => {
-    expect((await setup().get('/api/chains')).body).toEqual([{ ...chain, capabilities: ANVIL_CAPABILITIES }]);
+    expect((await setup().get('/api/chains')).body).toEqual([{ ...chain, capabilities: ANVIL_CAPABILITIES, readOnly: false }]);
+    expect((await setup({ readOnly: true }).get('/api/chains')).body).toMatchObject([{ readOnly: true }]);
   });
 
   it('returns the newest blocks first, with numbers as strings', async () => {
@@ -317,7 +337,7 @@ describe('API for tokens and contracts', () => {
   }
 
   const verify = (env: ReturnType<typeof setup>, address: string, artifact: unknown) =>
-    env.post(`/api/chains/anvil-local/contracts/${address}/verification`, JSON.stringify(artifact));
+    env.upload(address, JSON.stringify(artifact));
 
   it('verifies a contract against a matching artifact and lists it', async () => {
     const env = await withTokenBlocks(1);
@@ -341,7 +361,7 @@ describe('API for tokens and contracts', () => {
   it('refuses artifacts that do not fit and says why', async () => {
     const env = setup();
     const otherCode = { ...TOKEN_ARTIFACT, deployedBytecode: { object: '0x6080604052fe' } };
-    const notJson = await env.post(`/api/chains/anvil-local/contracts/${TOKEN}/verification`, '{nope');
+    const notJson = await env.upload(TOKEN, '{nope');
 
     expect(notJson.status).toBe(400);
     expect((await verify(env, TOKEN, { hello: 'world' })).status).toBe(400);
@@ -679,7 +699,7 @@ describe('API for the dev controls', () => {
   it('shows the latest block and time, and whether changing is enabled', async () => {
     const { dev, block } = devChain();
     expect((await setup().get('/api/chains/anvil-local/dev')).status).toBe(501);
-    expect((await setup({ dev, block }).get('/api/chains/anvil-local/dev')).body).toEqual({
+    expect((await setup({ dev, block, readOnly: true }).get('/api/chains/anvil-local/dev')).body).toEqual({
       enabled: false, snapshots: true, latest: { number: '0', hash: '0xg', timestamp: 1000 }, waypoints: []
     });
     expect((await setup({ dev, block, devToken: 'letmein' }).get('/api/chains/anvil-local/dev')).body).toMatchObject({ enabled: true });
@@ -687,11 +707,11 @@ describe('API for the dev controls', () => {
 
   it('changes nothing without the right token', async () => {
     const { dev, block } = devChain();
-    const off = setup({ dev, block });
+    const off = setup({ dev, block, readOnly: true });
     const on = setup({ dev, block, devToken: 'letmein' });
 
     expect(await off.post('/api/chains/anvil-local/dev/mine', '{}', TOKEN_HEADER)).toEqual({
-      status: 403, body: { error: 'Dev controls are off: start Hearth with HEARTH_DEV_TOKEN set' }
+      status: 403, body: { error: 'Changes are off: this Hearth runs read-only' }
     });
     expect((await on.post('/api/chains/anvil-local/dev/mine', '{}')).status).toBe(403);
     expect((await on.post('/api/chains/anvil-local/dev/mine', '{}', { 'x-hearth-dev-token': 'letmeim' })).status).toBe(403);
@@ -751,7 +771,7 @@ describe('API for the dev controls', () => {
         : { success: false, output: encodeErrorResult({ abi: TOKEN_ABI, errorName: 'NotEnough', args: [0n, 5n] }), error: 'execution reverted' };
     const env = setup({ dev, block, devToken: 'letmein', call });
     await env.storage.saveBlocks(chain.id, [tokenBlock(1n)]);
-    await env.post(`/api/chains/anvil-local/contracts/${TOKEN}/verification`, JSON.stringify(TOKEN_ARTIFACT));
+    await env.upload(TOKEN, JSON.stringify(TOKEN_ARTIFACT));
     const write = (body: unknown, headers: Record<string, string> = TOKEN_HEADER) => env.post(`/api/chains/anvil-local/addresses/${TOKEN}/write`, JSON.stringify(body), headers);
     const transfer = { signature: 'transfer(address,uint256)', args: [ALICE, '5'] };
 
@@ -785,7 +805,7 @@ describe('API for the dev controls', () => {
       }
     });
     await env.storage.saveBlocks(chain.id, [tokenBlock(1n)]);
-    await env.post(`/api/chains/anvil-local/contracts/${TOKEN}/verification`, JSON.stringify(TOKEN_ARTIFACT));
+    await env.upload(TOKEN, JSON.stringify(TOKEN_ARTIFACT));
     const base = `/api/chains/anvil-local/addresses/${TOKEN}`;
     const balance = { signature: 'balanceOf(address)', args: [ALICE] };
     const transfer = { signature: 'transfer(address,uint256)', args: [ALICE, '5'] };
@@ -805,10 +825,96 @@ describe('API for the dev controls', () => {
   it('says so when the node would ignore the time, instead of answering as of now', async () => {
     const env = setup({ callsAtOtherTimes: false });
     await env.storage.saveBlocks(chain.id, [tokenBlock(1n)]);
-    await env.post(`/api/chains/anvil-local/contracts/${TOKEN}/verification`, JSON.stringify(TOKEN_ARTIFACT));
+    await env.upload(TOKEN, JSON.stringify(TOKEN_ARTIFACT));
 
     const answer = await env.post(`/api/chains/anvil-local/addresses/${TOKEN}/read`, JSON.stringify({ signature: 'name()', args: [], timestamp: 2000000000 }));
 
     expect(answer).toEqual({ status: 501, body: { error: 'The node of Anvil anvil-local cannot run calls at another time' } });
+  });
+  it('logs every change with the name given at the login and the address, never the password', async () => {
+    const { dev, block } = devChain();
+    const changes: string[] = [];
+    const env = setup({ dev, block, devToken: 'letmein', onChange: (change) => changes.push(change) });
+    const login = (user: string) => ({ ...TOKEN_HEADER, authorization: `Basic ${Buffer.from(`${user}:secret`).toString('base64')}` });
+
+    await env.post('/api/chains/anvil-local/dev/mine', '{"blocks":2}', login('mallory'));
+    await env.post('/api/chains/anvil-local/dev/mine', '{}', login('eve\nChange forged'));
+    await env.post('/api/chains/anvil-local/dev/mine', '{}', { 'x-hearth-dev-token': 'wrong' });
+
+    expect(changes).toEqual(['2 block(s) mined, by mallory at an unknown address', '1 block(s) mined, by eve?Change forged at an unknown address']);
+    expect(changes.join()).not.toContain('secret');
+  });
+});
+
+describe('API safety', () => {
+  const UPLOAD = `/api/chains/anvil-local/contracts/${TOKEN}/verification`;
+  const WITH_TOKEN = { 'x-hearth-dev-token': TEST_TOKEN };
+
+  it('takes changes only as JSON and only from its own page', async () => {
+    const env = setup();
+    const asText = await env.app.request(UPLOAD, { method: 'POST', body: '{}', headers: { 'content-type': 'text/plain', ...WITH_TOKEN } });
+
+    expect(asText.status).toBe(415);
+    expect((await env.post(UPLOAD, '{}', { ...WITH_TOKEN, host: 'localhost:7777', origin: 'https://elsewhere.example' })).status).toBe(403);
+    expect((await env.post(UPLOAD, '{}', { ...WITH_TOKEN, 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+    // Past the guard: the body is just no artifact.
+    expect((await env.post(UPLOAD, '{}', { ...WITH_TOKEN, host: 'localhost:7777', origin: 'http://localhost:7777' })).status).toBe(400);
+  });
+
+  it('takes uploads only with the token, and none when read-only', async () => {
+    const artifact = JSON.stringify(TOKEN_ARTIFACT);
+
+    expect(await setup().post(UPLOAD, artifact)).toEqual({ status: 403, body: { error: 'Wrong or missing dev token' } });
+    expect(await setup({ readOnly: true }).upload(TOKEN, artifact)).toEqual({ status: 403, body: { error: 'Changes are off: this Hearth runs read-only' } });
+  });
+
+  it('lets an upload only improve a verification', async () => {
+    const partial = (name: string) => ({
+      ...TOKEN_ARTIFACT,
+      deployedBytecode: { ...TOKEN_ARTIFACT.deployedBytecode, object: TOKEN_CODE.replace(/1111/, '2222') },
+      metadata: { ...TOKEN_ARTIFACT.metadata, settings: { compilationTarget: { [`src/${name}.sol`]: name } } }
+    });
+    const full = setup();
+    await full.upload(TOKEN, JSON.stringify(TOKEN_ARTIFACT));
+    expect((await full.upload(TOKEN, JSON.stringify(partial('Fake')))).body).toMatchObject({ name: 'Token', match: 'full' });
+
+    const first = setup();
+    await first.upload(TOKEN, JSON.stringify(partial('Early')));
+    expect((await first.upload(TOKEN, JSON.stringify(partial('Other')))).body).toMatchObject({ name: 'Early', match: 'partial' });
+    expect((await first.upload(TOKEN, JSON.stringify(TOKEN_ARTIFACT))).body).toMatchObject({ name: 'Token', match: 'full' });
+  });
+
+  it('answers only to the host names it was given', async () => {
+    const env = setup({ hostnames: ['localhost', '127.0.0.1', '[::1]'] });
+    const ask = (host: string) => env.app.request('/api/health', { headers: { host } });
+
+    expect((await ask('localhost:7777')).status).toBe(200);
+    expect((await ask('[::1]:7777')).status).toBe(200);
+    expect((await ask('rebound.example:7777')).status).toBe(403);
+    expect((await setup().app.request('/api/health', { headers: { host: 'rebound.example' } })).status).toBe(200);
+  });
+
+  it('sends the security headers, without HSTS', async () => {
+    const { headers } = await setup().app.request('/api/health');
+
+    expect(headers.get('content-security-policy')).toContain("default-src 'self'");
+    expect(headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+    expect(headers.get('x-frame-options')).toBe('DENY');
+    expect(headers.get('x-content-type-options')).toBe('nosniff');
+    expect(headers.get('permissions-policy')).toContain('camera=()');
+    expect(headers.get('strict-transport-security')).toBeNull();
+  });
+
+  it('asks for opcode steps only for runs within the trace gas', async () => {
+    const custom = encodeErrorResult({ abi: TOKEN_ABI, errorName: 'NotEnough', args: [1n, 5n] });
+    const trace: EvmCallFrame = { type: 'CALL', from: ALICE, to: TOKEN, value: 0n, gasUsed: 3000n, input: '0x', output: custom, error: 'execution reverted', calls: [] };
+    const asked: string[] = [];
+    const steps = async (hash: string) => (asked.push(hash), []);
+    const path = `/api/chains/anvil-local/transactions/${hashOf(1n, 'f')}/trace`;
+
+    await setup({ trace, steps, traceGas: 2999n }).get(path);
+    expect(asked).toEqual([]);
+    await setup({ trace, steps, traceGas: 3000n }).get(path);
+    expect(asked).toEqual([hashOf(1n, 'f')]);
   });
 });

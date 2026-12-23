@@ -3,18 +3,35 @@ import { createServer } from 'node:https';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { AnvilAdapter } from '../families/evm/adapters/anvil/anvil-adapter.ts';
+import { CALL_GAS } from '../families/evm/evm-adapter.ts';
 import { ArtifactDirectories, EvmVerifier } from '../families/evm/verifier.ts';
 import { Indexer } from '../indexer/indexer.ts';
 import { PostgresStorage } from '../storage/postgres/postgres-storage.ts';
 import { accessFrom, PASSWORD_FILE } from './access.ts';
-import { createApp } from './app.ts';
+import { createApp, TRACE_GAS } from './app.ts';
 import { DEV_TOKEN_FILE, devTokenFrom } from './dev-token.ts';
 import { LabelFiles } from './labels.ts';
 import { LiveHub } from './live.ts';
 
+/** A whole number from the environment, or the fallback when it is not set; anything else stops the start. */
+function wholeNumberIn(name: string, fallback: bigint, negative = false): bigint {
+  const value = process.env[name]?.trim();
+  if (!value) return fallback;
+  if (!(negative ? /^-?\d+$/ : /^\d+$/).test(value)) throw new Error(`${name} must be a whole number${negative ? '' : ' of 0 or more'}, not ${value}`);
+  return BigInt(value);
+}
+
 // Wiring of the modules. Configuration comes from the environment.
 const port = Number(process.env['HEARTH_PORT'] ?? 7777);
-const { host, password, tls, unencrypted } = await accessFrom(process.env, PASSWORD_FILE);
+const { host, password, tls, unencrypted, hostnames } = await accessFrom(process.env, PASSWORD_FILE);
+// No changes at all: no dev controls, no writing functions, no uploads, and no token.
+const readOnly = /^(1|true|yes|on)$/i.test(process.env['HEARTH_READ_ONLY']?.trim() ?? '');
+// A block number, or counted back from the head: -1000 for the last thousand blocks.
+const firstBlock = wholeNumberIn('HEARTH_FIRST_BLOCK', 0n, true);
+// Percent of the time catching up may keep the node busy.
+const catchUpShare = Number(wholeNumberIn('HEARTH_CATCH_UP_SHARE', 100n));
+const callGas = wholeNumberIn('HEARTH_CALL_GAS', CALL_GAS);
+const traceGas = wholeNumberIn('HEARTH_TRACE_GAS', TRACE_GAS);
 const anvilRpc = process.env['HEARTH_ANVIL_RPC'] ?? 'http://127.0.0.1:8545';
 const databaseUrl = process.env['HEARTH_DATABASE_URL'] ?? 'postgres://hearth:hearth@127.0.0.1:55432/hearth';
 // Comma-separated artifact directories of Foundry (`out`) or Hardhat (`artifacts`) projects.
@@ -35,7 +52,7 @@ for (const directory of artifactDirectories) {
   if (!firstRead.some((read) => read.directory === directory)) console.warn(`Artifacts: ${directory} not found`);
 }
 
-const anvil = new AnvilAdapter('anvil-local', anvilRpc);
+const anvil = new AnvilAdapter('anvil-local', anvilRpc, { callGas });
 const live = new LiveHub();
 const verifier = new EvmVerifier(anvil, storage);
 
@@ -55,14 +72,15 @@ const indexer = new Indexer(anvil, storage, (event) => {
     const count = read.length > 0 ? await verifier.verifyCreatedContracts() : await verifier.verifyCreatedIn(event.blocks);
     if (count > 0) live.publish({ type: 'verified', chainId: anvil.chain.id });
   });
-});
+}, { firstBlock, catchUpShare });
 
 const labelFiles = new LabelFiles(labelPaths);
 const names = Object.keys(await labelFiles.current()).length;
 if (labelPaths.length > 0) console.log(`Labels: ${names} names from ${labelPaths.join(', ')}`);
 
-// Protects the dev controls (time travel, mining, balances, sending as any address): one token per user, kept in a file.
-const devToken = await devTokenFrom(process.env['HEARTH_DEV_TOKEN'], DEV_TOKEN_FILE);
+
+// Protects every change (time travel, mining, balances, sending as any address, uploads): one token per user, kept in a file.
+const devToken = readOnly ? undefined : await devTokenFrom(process.env['HEARTH_DEV_TOKEN'], DEV_TOKEN_FILE);
 // `off` on nodes whose memory is tight: Anvil keeps every saved state in memory.
 const devSnapshots = process.env['HEARTH_DEV_SNAPSHOTS'] !== 'off';
 const app = createApp({
@@ -74,14 +92,25 @@ const app = createApp({
   sourceLines: (artifact) => artifacts.sourceLinesOf(artifact),
   password,
   devToken,
-  devSnapshots
+  devSnapshots,
+  hostnames,
+  traceGas,
+  // Every change in the log: on a shared chain the others want to know who moved the clock.
+  onChange: (change) => console.log(`Change: ${change}`)
 });
 // The log names the file, not the token: logs may be read by more people than the controls are meant for.
 console.log(
-  process.env['HEARTH_DEV_TOKEN']
-    ? 'Dev controls: token from HEARTH_DEV_TOKEN'
-    : `Dev controls: token in ${DEV_TOKEN_FILE}; open /dev#token=<token> once per browser`
+  readOnly
+    ? 'Read-only: no changes (dev controls, sending, uploads); test runs still work'
+    : process.env['HEARTH_DEV_TOKEN']
+      ? 'Dev controls: token from HEARTH_DEV_TOKEN'
+      : `Dev controls: token in ${DEV_TOKEN_FILE}; open /dev#token=<token> once per browser`
 );
+if (firstBlock !== 0n) {
+  console.log(`Indexer: on a chain not read yet, starts ${firstBlock > 0n ? `at block ${firstBlock}` : `${-firstBlock} blocks before the head`}`);
+}
+if (catchUpShare < 100) console.log(`Indexer: catching up keeps the node busy ${catchUpShare} % of the time at most`);
+console.log(`Host names: ${hostnames ? hostnames.join(', ') : 'any (the password guards Hearth)'}`);
 // The built web app (npm run build:web) on the same port as the API. Paths such as
 // /tx/0x… belong to the web app, so every other page request gets its index.html.
 if (existsSync('web/dist')) {

@@ -6,6 +6,8 @@ export interface Chain {
   id: string;
   name: string;
   capabilities: { devControls: boolean; traces: boolean; blockTraces: boolean; chainEvents: boolean; opcodeTraces: boolean; finality: string[]; reorgs: boolean; resets: boolean };
+  /** This Hearth takes no changes: no dev controls, no sending, no uploads. */
+  readOnly: boolean;
 }
 
 /** The dev chain now, and the waypoints to go back to (the chain right before each time jump). */

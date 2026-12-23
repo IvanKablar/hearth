@@ -1,5 +1,5 @@
 import { Fragment, useContext, useEffect, useMemo, useState, type ChangeEvent } from 'react';
-import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type ContractSources, type FunctionGas, type LogPage, type StorageVariable, type StorageView, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
+import { devToken, getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type ContractSources, type FunctionGas, type LogPage, type StorageVariable, type StorageView, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
 import { AsOf, ReadFunctions, WriteFunctions } from '../contract-functions.tsx';
 import { DateActionsContext, type DateActions } from '../date-value.tsx';
 import { inputValueOf } from '../dates.ts';
@@ -28,19 +28,28 @@ function VerifyForm({ chain, address, onVerified }: { chain: Chain; address: str
     if (!file) return;
     setState({ busy: true, message: `Comparing ${file.name} with the deployed code…` });
     try {
-      onVerified(await postJson<Contract>(`/api/chains/${chain.id}/contracts/${address}/verification`, await file.text()));
+      const path = `/api/chains/${chain.id}/contracts/${address}/verification`;
+      onVerified(await postJson<Contract>(path, await file.text(), { 'x-hearth-dev-token': devToken.get() }));
       setState({ busy: false, message: '' });
     } catch (error) {
       setState({ busy: false, message: messageOf(error) });
     }
   };
 
+  if (chain.readOnly) {
+    return (
+      <div className={styles['verify']}>
+        <p>Not verified. This Hearth is read-only: it verifies only against the builds it was started with.</p>
+      </div>
+    );
+  }
   return (
     <div className={styles['verify']}>
       <p>
         Not verified. Choose the contract's artifact: <span className="mono">out/X.sol/X.json</span> (Foundry) or{' '}
         <span className="mono">artifacts/contracts/X.sol/X.json</span> (Hardhat). Hearth compares its compiled code with
-        the deployed code; nothing is compiled and the file stays on this machine.
+        the deployed code; nothing is compiled and the file stays on this machine. Uploading needs the dev token saved
+        in the control panel.
       </p>
       <label className={styles['file']}>
         <input type="file" accept=".json,application/json" onChange={(e) => void upload(e)} disabled={state.busy} />
@@ -181,7 +190,7 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
 
   const dateActions = useMemo<DateActions>(
     () => ({
-      chain: chain.capabilities.devControls ? chain : null,
+      chain: chain.capabilities.devControls && !chain.readOnly ? chain : null,
       use: (seconds) => {
         setAsOf(inputValueOf(seconds));
         // Once the new date is on the page: where the test runs are.

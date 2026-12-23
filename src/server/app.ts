@@ -3,6 +3,8 @@ import type { DevControls, DevTransaction } from '../core/index.ts';
 import { toFunctionSelector, type Abi, type AbiFunction } from 'viem';
 import { basicAuth } from 'hono/basic-auth';
 import { bodyLimit } from 'hono/body-limit';
+import { secureHeaders } from 'hono/secure-headers';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import { streamSSE } from 'hono/streaming';
 import type {
   ChainAdapter,
@@ -24,6 +26,7 @@ import { stepsByFrame, type SourceLines } from '../families/evm/source-lines.ts'
 import { readStorage } from '../families/evm/storage-layout.ts';
 import { parseArtifact } from '../families/evm/verification.ts';
 import { EvmVerifier } from '../families/evm/verifier.ts';
+import { hostnameOf } from './access.ts';
 import type { LiveHub } from './live.ts';
 import { TimeTravel, tokenMatches } from './time-travel.ts';
 
@@ -39,10 +42,22 @@ export interface AppDeps {
   readonly sourceLines?: (artifact: EvmArtifact) => Promise<SourceLines | null>;
   /** Asked by the browser for page, API and live updates (HTTP Basic Auth, any user name); nothing is asked when left out. */
   readonly password?: string | null;
-  /** Token for the dev controls (header `x-hearth-dev-token`); without one they only read. */
+  /**
+   * Token for every change (header `x-hearth-dev-token`): dev controls, writing functions, artifact uploads.
+   * Without one Hearth is read-only.
+   */
   readonly devToken?: string;
   /** Whether a time jump saves the chain's state first, to go back to; on unless set to false. */
   readonly devSnapshots?: boolean;
+  /** The host names Hearth answers to (see `Access.hostnames`); any when left out or null. */
+  readonly hostnames?: readonly string[] | null;
+  /**
+   * Opcode steps, for the line a call stopped at, only for runs that used at most this much gas. Nodes send every step
+   * at once and ignore step limits; a step costs at least one gas, so this bounds the answer. One million by default.
+   */
+  readonly traceGas?: bigint;
+  /** Told of every change that went through, with who sent it; for the log. */
+  readonly onChange?: (change: string) => void;
 }
 
 const ADDRESS = /^0x[0-9a-f]{40}$/;
@@ -57,6 +72,65 @@ const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
 
 /** Blocks mined per request. Anvil keeps the state of recent blocks in memory; thousands at once can exhaust it. */
 const MAX_MINED_BLOCKS = 20;
+
+/** See `AppDeps.traceGas`: about 250 000 steps for typical code, a million at most. */
+export const TRACE_GAS = 1_000_000n;
+
+/** Methods that change something; Hearth takes them only as JSON and only from its own page. */
+const CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+const READ_ONLY = 'Changes are off: this Hearth runs read-only';
+
+/**
+ * Who sent a request, as far as Hearth can tell: the user name given at the login, which may be any name and so marks
+ * a person without accounts, and the address the request came from. Never the password.
+ */
+function senderOf(c: Context): string {
+  let address = 'an unknown address';
+  try {
+    address = getConnInfo(c).remote.address ?? address;
+  } catch {
+    // Not served by Node, e.g. in tests.
+  }
+  const auth = c.req.header('authorization');
+  const user = auth?.startsWith('Basic ') ? Buffer.from(auth.slice(6), 'base64').toString('utf8').split(':')[0]! : '';
+  // Control characters could fake further lines in the log.
+  const name = user.replace(/\p{C}/gu, '?').slice(0, 40);
+  return name ? `${name} at ${address}` : address;
+}
+
+/** Whether an `Origin` header names the host the request went to. */
+function sameHost(origin: string, host: string | undefined): boolean {
+  try {
+    return new URL(origin).host === host?.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The page's rules for the browser. Scripts, styles, fonts and requests only from Hearth itself; no framing by other pages
+ * (the control panel must not be clicked through a disguise). No HSTS: it would bind every port of the host to HTTPS,
+ * other services on the same machine included.
+ */
+const SECURE_HEADERS = secureHeaders({
+  contentSecurityPolicy: {
+    defaultSrc: ["'self'"],
+    scriptSrc: ["'self'"],
+    styleSrc: ["'self'"],
+    imgSrc: ["'self'", 'data:'],
+    fontSrc: ["'self'"],
+    connectSrc: ["'self'"],
+    objectSrc: ["'none'"],
+    baseUri: ["'self'"],
+    formAction: ["'self'"],
+    frameAncestors: ["'none'"]
+  },
+  strictTransportSecurity: false,
+  xFrameOptions: 'DENY',
+  // Nothing on the page needs them.
+  permissionsPolicy: { camera: false, microphone: false, geolocation: false, payment: false, usb: false }
+});
 
 /** The end of the year 9999; later dates cannot be shown. */
 const MAX_TIMESTAMP = 253402300799;
@@ -124,10 +198,49 @@ function addressesIn(frame: EvmCallFrame): string[] {
 }
 
 /** The HTTP API. Page, API and live updates share one port. */
-export function createApp({ chains, storage, live, labels, sources, sourceLines, password, devToken, devSnapshots = true }: AppDeps): Hono {
+export function createApp({
+  chains, storage, live, labels, sources, sourceLines, password, devToken, devSnapshots = true, hostnames = null, traceGas = TRACE_GAS,
+  onChange = () => {}
+}: AppDeps): Hono {
   const app = new Hono();
-  // First of all, so that it covers everything added later, the page's files included.
+  const changed = (c: Context, change: string) => onChange(`${change}, by ${senderOf(c)}`);
+
+  // Opcode traces one after the other: the node and Hearth hold every step in memory, so parallel ones would add up.
+  let tracing: Promise<unknown> = Promise.resolve();
+  const oneTraceAtATime = <T>(task: () => Promise<T>): Promise<T> => {
+    const run = tracing.then(task, task);
+    tracing = run.catch(() => undefined);
+    return run;
+  };
+  // First of all, so that they cover everything added later, the page's files included.
+  app.use(SECURE_HEADERS);
+  // Before the password: a foreign name gets no login prompt that could fish for it.
+  if (hostnames) {
+    app.use(async (c, next) => {
+      const name = hostnameOf(c.req.header('host'));
+      if (!name || !hostnames.includes(name)) return c.text(`Hearth does not answer to ${name ?? 'a request without host name'}; see HEARTH_HOSTNAMES`, 403);
+      await next();
+    });
+  }
   if (password) app.use(basicAuth({ realm: 'Hearth', verifyUser: (_name, given) => tokenMatches(password, given) }));
+  // A web page may send plain text or forms to any address without asking; JSON from another page needs the
+  // browser's permission, which Hearth never gives.
+  app.use('/api/*', async (c, next) => {
+    if (!CHANGING.has(c.req.method)) return next();
+    if (!/^application\/json\b/i.test(c.req.header('content-type') ?? '')) return c.json({ error: 'Send JSON (content-type application/json)' }, 415);
+    const origin = c.req.header('origin');
+    if ((origin !== undefined && !sameHost(origin, c.req.header('host'))) || c.req.header('sec-fetch-site') === 'cross-site') {
+      return c.json({ error: 'Changes come only from the page of this Hearth' }, 403);
+    }
+    return next();
+  });
+
+  /** Why a change is refused: Hearth is read-only, or the token is wrong or missing; null when it may go ahead. */
+  const changeRefused = (c: Context) => {
+    if (!devToken) return c.json({ error: READ_ONLY }, 403);
+    if (!tokenMatches(devToken, c.req.header('x-hearth-dev-token'))) return c.json({ error: 'Wrong or missing dev token' }, 403);
+    return null;
+  };
 
   const verifiers = new Map(chains.map((chain) => [chain.chain.id, new EvmVerifier(chain, storage)]));
   const chainOf = (c: Context) => chains.find((adapter) => adapter.chain.id === c.req.param('id'));
@@ -154,9 +267,8 @@ export function createApp({ chains, storage, live, labels, sources, sourceLines,
       if (!chain) return unknownChain(c);
       const travel = travels.get(chain.chain.id);
       if (!chain.dev || !travel) return c.json({ error: `${chain.chain.name} has no dev controls` }, 501);
-      if (changes && !tokenMatches(devToken, c.req.header('x-hearth-dev-token'))) {
-        return c.json({ error: devToken ? 'Wrong or missing dev token' : 'Dev controls are off: start Hearth with HEARTH_DEV_TOKEN set' }, 403);
-      }
+      const refused = changes ? changeRefused(c) : null;
+      if (refused) return refused;
       try {
         return await handler(c, chain.dev, travel);
       } catch (error) {
@@ -234,7 +346,8 @@ export function createApp({ chains, storage, live, labels, sources, sourceLines,
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
 
-  app.get('/api/chains', (c) => c.json(chains.map(({ chain, capabilities }) => ({ ...chain, capabilities }))));
+  // `readOnly`: this Hearth takes no changes at all, so the page offers none.
+  app.get('/api/chains', (c) => c.json(chains.map(({ chain, capabilities }) => ({ ...chain, capabilities, readOnly: !devToken }))));
 
   // Names for addresses of the chain: address → name.
   app.get('/api/chains/:id/labels', async (c) => {
@@ -308,7 +421,7 @@ export function createApp({ chains, storage, live, labels, sources, sourceLines,
     if (!HASH.test(hash)) return c.json({ error: `${hash} is not a transaction hash` }, 400);
     const trace = await chain.trace(hash);
     if (!trace) return notFound(c, `Trace of ${hash}`);
-    const steps = chain.capabilities.opcodeTraces && failedIn(trace) ? await chain.steps(hash).catch(() => null) : null;
+    const steps = chain.capabilities.opcodeTraces && failedIn(trace) && trace.gasUsed <= traceGas ? await oneTraceAtATime(() => chain.steps(hash)).catch(() => null) : null;
     return c.json(plain({ trace: await describedTrace(chain, trace, steps) }));
   });
 
@@ -578,11 +691,13 @@ export function createApp({ chains, storage, live, labels, sources, sourceLines,
     return c.json((await storage.verifiedContracts(chain.chain.id)).map(contractSummary));
   });
 
-  // Verifies the contract at the address against an uploaded Foundry or Hardhat artifact.
+  // Verifies the contract at the address against an uploaded Foundry or Hardhat artifact; a change, so it takes the token.
   app.post(
     '/api/chains/:id/contracts/:address/verification',
     bodyLimit({ maxSize: MAX_ARTIFACT_BYTES, onError: (c) => c.json({ error: 'The artifact is larger than 10 MB' }, 413) }),
     async (c) => {
+      const refused = changeRefused(c);
+      if (refused) return refused;
       const chain = chainOf(c);
       if (!chain) return unknownChain(c);
       const address = c.req.param('address').toLowerCase();
@@ -600,6 +715,7 @@ export function createApp({ chains, storage, live, labels, sources, sourceLines,
       if ((await chain.code(address)) === '0x') return c.json({ error: `No contract is deployed at ${address}` }, 422);
       const contract = await verifiers.get(chain.chain.id)!.verify(address, [artifact]);
       if (!contract) return c.json({ error: `The deployed code does not match ${artifact.name}` }, 422);
+      if (contract.artifact.id === artifact.id) changed(c, `${address} verified as ${artifact.name} (${contract.match}) from an upload`);
       return c.json(contractSummary(contract));
     }
   );
@@ -667,7 +783,7 @@ export function createApp({ chains, storage, live, labels, sources, sourceLines,
         return c.json({ error: error instanceof Error ? error.message : String(error) }, 502);
       }
       const outputs = trace.error ? [] : decodeResult(call.fn, trace.output ?? '0x');
-      const steps = chain.capabilities.opcodeTraces && failedIn(trace) ? await chain.stepsOfCall(request).catch(() => null) : null;
+      const steps = chain.capabilities.opcodeTraces && failedIn(trace) && trace.gasUsed <= traceGas ? await oneTraceAtATime(() => chain.stepsOfCall(request)).catch(() => null) : null;
       return c.json(plain({ success: !trace.error, outputs, trace: await describedTrace(chain, trace, steps) }));
     }
   );
@@ -686,7 +802,9 @@ export function createApp({ chains, storage, live, labels, sources, sourceLines,
       if (!trial.success) {
         return c.json(plain({ error: trial.error ?? 'The call would fail', revert: decodeRevert(trial.output, [abi]) }), 422);
       }
-      return c.json({ hash: (await dev.send(transaction)).toLowerCase() });
+      const hash = (await dev.send(transaction)).toLowerCase();
+      changed(c, `sent ${call.fn.name} to ${transaction.to} from ${transaction.from} in ${hash}`);
+      return c.json({ hash });
     })
   );
 
@@ -711,6 +829,7 @@ export function createApp({ chains, storage, live, labels, sources, sourceLines,
         return c.json({ error: 'Expected `to` (unix seconds) or `by` (seconds, may be negative) giving a time after 1970' }, 400);
       }
       const waypoint = await travel.jump(target);
+      changed(c, `clock moved to ${new Date(target * 1000).toISOString()}`);
       return c.json(plain({ waypoint, latest: await dev.latest() }));
     })
   );
@@ -721,6 +840,7 @@ export function createApp({ chains, storage, live, labels, sources, sourceLines,
     devRoute(true, async (c, dev, travel) => {
       const { id } = ((await jsonBody(c)) ?? {}) as { id?: unknown };
       if (typeof id !== 'string' || !(await travel.back(id))) return c.json({ error: 'No such waypoint' }, 404);
+      changed(c, 'chain back to the state before a jump');
       return c.json(plain({ latest: await dev.latest() }));
     })
   );
@@ -731,6 +851,7 @@ export function createApp({ chains, storage, live, labels, sources, sourceLines,
       const blocks = wholeNumber(((await jsonBody(c)) as { blocks?: unknown } | undefined)?.blocks ?? 1);
       if (blocks === null || blocks < 1 || blocks > MAX_MINED_BLOCKS) return c.json({ error: `Expected 1 to ${MAX_MINED_BLOCKS} blocks` }, 400);
       await dev.mine(blocks);
+      changed(c, `${blocks} block(s) mined`);
       return c.json(plain({ latest: await dev.latest() }));
     })
   );
@@ -742,6 +863,7 @@ export function createApp({ chains, storage, live, labels, sources, sourceLines,
       if (typeof address !== 'string' || !ADDRESS.test(address.toLowerCase())) return c.json({ error: 'Expected an address' }, 400);
       if (typeof wei !== 'string' || !/^\d+$/.test(wei)) return c.json({ error: 'Expected wei as a decimal string' }, 400);
       await dev.setBalance(address.toLowerCase(), BigInt(wei));
+      changed(c, `balance of ${address.toLowerCase()} set to ${wei} wei`);
       return c.json({ address: address.toLowerCase(), wei });
     })
   );

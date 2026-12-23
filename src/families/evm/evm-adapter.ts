@@ -67,12 +67,22 @@ const CLOCK_CODE = '0x4260005260206000f3';
 /** Any time no chain is at: 18 May 2033. */
 const PROBE_TIME = 2_000_000_000;
 
-const callObject = ({ to, data, from, value }: CallRequest) => ({
+/** A call for the node, with a gas cap: without one the node lets it run up to the block gas limit, which may be huge. */
+const callObject = ({ to, data, from, value }: CallRequest, gas: bigint) => ({
   to,
   data,
+  gas: quantity(gas),
   ...(from ? { from } : {}),
   ...(value ? { value: quantity(value) } : {})
 });
+
+/** Gas for calls, test runs and trials before sending, unless configured otherwise. */
+export const CALL_GAS = 30_000_000n;
+
+export interface EvmAdapterOptions {
+  /** Gas cap for calls, test runs and trials before sending; `CALL_GAS` when left out. */
+  readonly callGas?: bigint;
+}
 
 /** The struct logger without stack, storage and memory: only where each step was and how deep. */
 const STEP_TRACER = { disableStack: true, disableStorage: true, enableMemory: false, enableReturnData: false };
@@ -109,10 +119,13 @@ export class EvmAdapter implements ChainAdapter {
   /** Set once the node has shown that it runs calls at another time. */
   private otherTimes = false;
 
-  constructor(chain: ChainRef, capabilities: ChainCapabilities, rpcUrl: string) {
+  private readonly callGas: bigint;
+
+  constructor(chain: ChainRef, capabilities: ChainCapabilities, rpcUrl: string, { callGas = CALL_GAS }: EvmAdapterOptions = {}) {
     this.chain = chain;
     this.capabilities = capabilities;
     this.client = createPublicClient({ transport: http(rpcUrl, { batch: true }) });
+    this.callGas = callGas;
   }
 
   headNumber(): Promise<bigint> {
@@ -193,7 +206,7 @@ export class EvmAdapter implements ChainAdapter {
 
   async call(request: CallRequest): Promise<CallResult> {
     try {
-      const output = await this.ethCall(callObject(request), request.timestamp);
+      const output = await this.ethCall(callObject(request, this.callGas), request.timestamp);
       return { success: true, output, error: null };
     } catch (error) {
       const output = revertDataOf(error);
@@ -205,7 +218,7 @@ export class EvmAdapter implements ChainAdapter {
 
   async traceCall(request: CallRequest): Promise<EvmCallFrame> {
     try {
-      return frameOf(await this.debugCall(callObject(request), request.timestamp));
+      return frameOf(await this.debugCall(callObject(request, this.callGas), request.timestamp));
     } catch (error) {
       // E.g. a sender without the ether it wants to send: the node refuses before anything runs.
       throw new Error(nodeMessage(error), { cause: error });
@@ -232,7 +245,7 @@ export class EvmAdapter implements ChainAdapter {
 
   async stepsOfCall(request: CallRequest): Promise<EvmStep[]> {
     const at = request.timestamp === undefined ? {} : { blockOverrides: { time: quantity(BigInt(request.timestamp)) } };
-    return stepsOf(await this.request('debug_traceCall', [callObject(request), 'latest', { ...STEP_TRACER, ...at }]));
+    return stepsOf(await this.request('debug_traceCall', [callObject(request, this.callGas), 'latest', { ...STEP_TRACER, ...at }]));
   }
 
   async callsAtOtherTimes(): Promise<boolean> {

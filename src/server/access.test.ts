@@ -2,7 +2,18 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { accessFrom } from './access.ts';
+import { accessFrom, hostnameOf } from './access.ts';
+
+describe('hostnameOf', () => {
+  it('takes the name of a Host header without port, in lower case', () => {
+    expect(hostnameOf('LocalHost:7777')).toBe('localhost');
+    expect(hostnameOf('127.0.0.1')).toBe('127.0.0.1');
+    expect(hostnameOf('[::1]:7777')).toBe('[::1]');
+    expect(hostnameOf('[::1')).toBeNull();
+    expect(hostnameOf(' ')).toBeNull();
+    expect(hostnameOf(undefined)).toBeNull();
+  });
+});
 
 describe('accessFrom', () => {
   let dir = '';
@@ -14,7 +25,16 @@ describe('accessFrom', () => {
   afterEach(() => rm(dir, { recursive: true, force: true }));
 
   it('needs no password while only this machine reaches Hearth', async () => {
-    expect(await accessFrom({}, file)).toEqual({ host: '127.0.0.1', password: null, tls: null, unencrypted: false });
+    expect(await accessFrom({}, file)).toEqual({
+      host: '127.0.0.1', password: null, tls: null, unencrypted: false, hostnames: ['localhost', '127.0.0.1', '[::1]']
+    });
+  });
+
+  it('answers to the names of this machine and the configured ones; open to others, to any name unless names are set', async () => {
+    const named = { HEARTH_HOSTNAMES: 'Hearth.Example:7777, [fd00::1]' };
+    expect((await accessFrom(named, file)).hostnames).toEqual(['localhost', '127.0.0.1', '[::1]', 'hearth.example', '[fd00::1]']);
+    expect((await accessFrom({ HEARTH_HOST: '0.0.0.0', HEARTH_PASSWORD: 'secret' }, file)).hostnames).toBeNull();
+    expect((await accessFrom({ HEARTH_HOST: '0.0.0.0', HEARTH_PASSWORD: 'secret', ...named }, file)).hostnames).toContain('hearth.example');
   });
 
   it('refuses to let other machines in without a password', async () => {

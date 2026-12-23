@@ -15,17 +15,42 @@ export function hasDiverged(cursor: ChainCursor, head: bigint, blockAtCursor: Bl
   return head < cursor.number || blockAtCursor?.hash !== cursor.hash;
 }
 
+export interface IndexerOptions {
+  /**
+   * Where to start on a chain not read yet, so a long-running chain need not be read from its first block. A block number
+   * counts when the chain has that block; a shorter chain, e.g. one that started again, is read from block 0. A negative
+   * number counts back from the head: -1000 reads the last thousand blocks.
+   */
+  readonly firstBlock?: bigint;
+  /**
+   * The share of time, in percent, catching up may keep the node busy: after a batch that took t, Hearth waits
+   * t × (100 − share) / share. A busy or slow node thus gets longer pauses by itself. 100, no pause, by default.
+   */
+  readonly catchUpShare?: number;
+}
+
+/** The first block to read on a chain not read yet; see `IndexerOptions.firstBlock`. */
+export function startOf(firstBlock: bigint, head: bigint): bigint {
+  if (firstBlock < 0n) return head + firstBlock > 0n ? head + firstBlock : 0n;
+  return head >= firstBlock ? firstBlock : 0n;
+}
+
 /** Reads one chain into the storage, block by block, and reports what it stored. */
 export class Indexer {
   private readonly adapter: ChainAdapter;
   private readonly storage: Storage;
   private readonly onEvent: (event: ChainEvent) => void;
+  private readonly firstBlock: bigint;
+  private readonly catchUpShare: number;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(adapter: ChainAdapter, storage: Storage, onEvent: (event: ChainEvent) => void) {
+  constructor(adapter: ChainAdapter, storage: Storage, onEvent: (event: ChainEvent) => void, { firstBlock = 0n, catchUpShare = 100 }: IndexerOptions = {}) {
+    if (!(catchUpShare > 0 && catchUpShare <= 100)) throw new Error(`The catch-up share is a percentage above 0, not ${catchUpShare}`);
     this.adapter = adapter;
     this.storage = storage;
     this.onEvent = onEvent;
+    this.firstBlock = firstBlock;
+    this.catchUpShare = catchUpShare;
   }
 
   /** Reads what is new on the chain since the last tick. True when more blocks are already waiting. */
@@ -43,7 +68,7 @@ export class Indexer {
       cursor = null;
     }
 
-    const from = cursor ? cursor.number + 1n : 0n;
+    const from = cursor ? cursor.number + 1n : startOf(this.firstBlock, head);
     if (from > head) return false;
     const to = head - from >= BigInt(BATCH_SIZE) ? from + BigInt(BATCH_SIZE) - 1n : head;
 
@@ -67,7 +92,8 @@ export class Indexer {
   }
 
   /**
-   * Ticks every `intervalMs` until stopped, without a pause while it catches up. While ticks fail (e.g. the node is down) it waits twice as long
+   * Ticks every `intervalMs` until stopped; while it catches up, at once or after a pause that keeps to `catchUpShare`.
+   * While ticks fail (e.g. the node is down) it waits twice as long
    * each time, up to `MAX_RETRY_MS`, and logs only when the failure starts and when the chain is back,
    * so an unreachable node does not flood the log.
    */
@@ -77,6 +103,7 @@ export class Indexer {
     let failing = false;
     const loop = async () => {
       let behind = false;
+      const started = Date.now();
       try {
         behind = await this.tick();
         if (failing) console.log(`Indexer ${chainId}: reachable again`);
@@ -90,7 +117,8 @@ export class Indexer {
         failing = true;
         delay = Math.min(delay * 2, MAX_RETRY_MS);
       }
-      if (this.timer !== null) this.timer = setTimeout(loop, behind ? 0 : delay);
+      const pause = ((Date.now() - started) * (100 - this.catchUpShare)) / this.catchUpShare;
+      if (this.timer !== null) this.timer = setTimeout(loop, behind ? pause : delay);
     };
     this.timer = setTimeout(loop, 0);
   }

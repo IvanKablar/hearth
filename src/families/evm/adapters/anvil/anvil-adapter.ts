@@ -1,5 +1,5 @@
 import type { ChainCapabilities, DevControls } from '../../../../core/index.ts';
-import { EvmAdapter } from '../../evm-adapter.ts';
+import { EvmAdapter, type EvmAdapterOptions } from '../../evm-adapter.ts';
 import { AnvilDevControls } from './anvil-dev-controls.ts';
 
 /**
@@ -20,8 +20,8 @@ export const ANVIL_CAPABILITIES: ChainCapabilities = {
 export class AnvilAdapter extends EvmAdapter {
   readonly dev: DevControls;
 
-  constructor(id: string, rpcUrl: string) {
-    super({ id, family: 'evm', name: `Anvil ${id}` }, ANVIL_CAPABILITIES, rpcUrl);
+  constructor(id: string, rpcUrl: string, options: EvmAdapterOptions = {}) {
+    super({ id, family: 'evm', name: `Anvil ${id}` }, ANVIL_CAPABILITIES, rpcUrl, options);
     this.dev = new AnvilDevControls((method, params) => this.request(method, params));
   }
 }

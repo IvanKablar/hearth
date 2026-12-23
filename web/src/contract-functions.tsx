@@ -277,6 +277,8 @@ function WriteForm({ chain, address, fn, from, at }: { chain: Chain; address: st
         <input value={ether} onChange={(event) => setEther(event.target.value)} placeholder="0" />
       </label>
     ) : undefined;
+  // Read-only: only the test run, which sends nothing.
+  if (chain.readOnly) return <FunctionForm fn={fn} action="Test run" extra={extra} run={testRun} />;
   return <FunctionForm fn={fn} action="Send now" extra={extra} run={run} testRun={testRun} />;
 }
 
@@ -310,8 +312,9 @@ export function WriteFunctions({ chain, address, functions, at }: { chain: Chain
         </datalist>
       </label>
       <p className={styles['hint']}>
-        Any address can send on Anvil (impersonation); it needs ether for the gas, which the control panel can give it.
-        Sending needs the dev token saved in the control panel; a test run does not.
+        {chain.readOnly
+          ? 'This Hearth is read-only: a test run shows what a call would do, from any address and at any time; nothing is sent.'
+          : 'Any address can send on Anvil (impersonation); it needs ether for the gas, which the control panel can give it. Sending needs the dev token saved in the control panel; a test run does not.'}
       </p>
       <FunctionList functions={functions}>
         {(fn) => <WriteForm key={fn.signature} chain={chain} address={address} fn={fn} from={from} at={at} />}

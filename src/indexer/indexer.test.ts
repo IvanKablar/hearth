@@ -12,7 +12,7 @@ import type {
   EvmTransaction
 } from '../core/index.ts';
 import { MemoryStorage } from '../storage/memory/memory-storage.ts';
-import { BATCH_SIZE, hasDiverged, Indexer } from './indexer.ts';
+import { BATCH_SIZE, hasDiverged, Indexer, startOf, type IndexerOptions } from './indexer.ts';
 
 /** A chain in memory: `mine` adds blocks, `restart` begins a new chain with other hashes. */
 class FakeChain implements ChainAdapter {
@@ -20,6 +20,8 @@ class FakeChain implements ChainAdapter {
   readonly capabilities = { devControls: true, traces: false, blockTraces: false, opcodeTraces: false, chainEvents: false, finality: [], reorgs: false, resets: true };
   private blocks: BlockData[] = [];
   private run = 0;
+  /** How long reading a block takes. */
+  delayMs = 0;
 
   constructor(blocks: number) {
     this.mine(blocks);
@@ -72,6 +74,7 @@ class FakeChain implements ChainAdapter {
   }
 
   async blockData(number: bigint): Promise<BlockData | null> {
+    if (this.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.delayMs));
     return this.blocks[Number(number)] ?? null;
   }
 
@@ -116,11 +119,11 @@ class FakeChain implements ChainAdapter {
   }
 }
 
-function setup(blocks: number) {
+function setup(blocks: number, options?: IndexerOptions) {
   const chain = new FakeChain(blocks);
   const storage = new MemoryStorage();
   const events: ChainEvent[] = [];
-  const indexer = new Indexer(chain, storage, (event) => events.push(event));
+  const indexer = new Indexer(chain, storage, (event) => events.push(event), options);
   return { chain, storage, events, indexer };
 }
 
@@ -193,6 +196,25 @@ describe('Indexer', () => {
     expect(await storage.cursor('fake')).toEqual({ number: 1n, hash: '0x1-1' });
     expect((await storage.latestBlocks('fake', 10)).map((b) => b.hash)).toEqual(['0x1-1', '0x1-0']);
   });
+
+  it('finds the first block by number or counted back from the head', () => {
+    expect(startOf(0n, 50n)).toBe(0n);
+    expect(startOf(20n, 50n)).toBe(20n);
+    expect(startOf(80n, 50n)).toBe(0n);
+    expect(startOf(-10n, 50n)).toBe(40n);
+    expect(startOf(-100n, 50n)).toBe(0n);
+  });
+
+  it('starts at the first block on a chain that has it, and reads a shorter chain from genesis', async () => {
+    const { chain, storage, indexer } = setup(10, { firstBlock: 6n });
+
+    await indexer.tick();
+    expect((await storage.latestBlocks('fake', 20)).map((b) => b.number)).toEqual([9n, 8n, 7n, 6n]);
+
+    chain.restart(2);
+    await indexer.tick();
+    expect((await storage.latestBlocks('fake', 20)).map((b) => b.number)).toEqual([1n, 0n]);
+  });
 });
 
 describe('Indexer.start', () => {
@@ -209,6 +231,23 @@ describe('Indexer.start', () => {
     expect((await storage.cursor('fake'))?.number).toBe(BigInt(3 * BATCH_SIZE - 1));
     await vi.advanceTimersByTimeAsync(600);
     expect((await storage.cursor('fake'))?.number).toBe(BigInt(3 * BATCH_SIZE));
+    indexer.stop();
+    vi.useRealTimers();
+  });
+
+  it('keeps the node busy only for its share of the time while catching up', async () => {
+    vi.useFakeTimers();
+    const { chain, storage, indexer } = setup(3 * BATCH_SIZE, { catchUpShare: 25 });
+    chain.delayMs = 100;
+
+    // Each batch takes 100 ms; a quarter of the time means 300 ms of pause after it.
+    indexer.start(1000);
+    await vi.advanceTimersByTimeAsync(110);
+    expect((await storage.cursor('fake'))?.number).toBe(BigInt(BATCH_SIZE - 1));
+    await vi.advanceTimersByTimeAsync(350);
+    expect((await storage.cursor('fake'))?.number).toBe(BigInt(BATCH_SIZE - 1));
+    await vi.advanceTimersByTimeAsync(60);
+    expect((await storage.cursor('fake'))?.number).toBe(BigInt(2 * BATCH_SIZE - 1));
     indexer.stop();
     vi.useRealTimers();
   });

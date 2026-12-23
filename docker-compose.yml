@@ -4,7 +4,8 @@ services:
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: hearth
-      POSTGRES_PASSWORD: hearth
+      # Fine on your own machine; on a shared one set HEARTH_DB_PASSWORD (and the same in HEARTH_DATABASE_URL).
+      POSTGRES_PASSWORD: ${HEARTH_DB_PASSWORD:-hearth}
       POSTGRES_DB: hearth
     ports:
       - "127.0.0.1:55432:5432"

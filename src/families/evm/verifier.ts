@@ -173,7 +173,8 @@ export class EvmVerifier {
 
   /**
    * Compares the contract at the address with the given artifacts, or with all stored ones,
-   * and stores the best match: full before partial. Given artifacts are stored only when one matches.
+   * and stores the best match: full before partial. Given artifacts are stored only when one matches, and only
+   * improve what is stored: a full match stays, and a partial one is not swapped for another partial one.
    */
   async verify(address: string, artifacts?: readonly EvmArtifact[]): Promise<EvmVerifiedContract | null> {
     const chainId = this.adapter.chain.id;
@@ -188,7 +189,11 @@ export class EvmVerifier {
       if (best?.match === 'full') break;
     }
     if (!best) return null;
-    if (artifacts) await this.storage.saveArtifacts([best.artifact]);
+    if (artifacts) {
+      const stored = await this.storage.verifiedContract(chainId, address);
+      if (stored && (stored.match === 'full' || best.match === 'partial')) return stored;
+      await this.storage.saveArtifacts([best.artifact]);
+    }
     await this.storage.saveVerifiedContract(chainId, address, best.artifact.id, best.match);
     return best;
   }

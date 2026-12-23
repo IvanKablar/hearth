@@ -33,10 +33,29 @@ npm run lint
 npm test             # unit tests and an integration test with its own anvil (needs the anvil binary)
 ```
 
-Environment of the server: `HEARTH_PORT` (7777), `HEARTH_HOST` (127.0.0.1; see "Access from other
-machines"), `HEARTH_ANVIL_RPC` (http://127.0.0.1:8545),
-`HEARTH_DATABASE_URL` (postgres://hearth:hearth@127.0.0.1:55432/hearth), `HEARTH_ARTIFACTS` (comma-separated
-artifact directories of Foundry or Hardhat projects, e.g. `../my-project/out,../other/artifacts`; empty by default).
+Settings of the server, from the environment:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `HEARTH_PORT` | 7777 | Port of page, API and live updates |
+| `HEARTH_HOST` | 127.0.0.1 | Address to listen on; see "Access from other machines" |
+| `HEARTH_HOSTNAMES` | none | Further host names Hearth answers to, comma-separated (IPv6 in brackets) |
+| `HEARTH_PASSWORD` | none | Password for other machines; or in `~/.hearth/password` |
+| `HEARTH_TLS_CERT`, `HEARTH_TLS_KEY` | none | PEM files for HTTPS |
+| `HEARTH_READ_ONLY` | off | `true`: no changes at all (dev controls, sending, uploads) |
+| `HEARTH_DEV_TOKEN` | from `~/.hearth/dev-token` | Token for changes |
+| `HEARTH_DEV_SNAPSHOTS` | on | `off`: time jumps save no state to go back to |
+| `HEARTH_ANVIL_RPC` | http://127.0.0.1:8545 | The node |
+| `HEARTH_DATABASE_URL` | postgres://hearth:hearth@127.0.0.1:55432/hearth | The database |
+| `HEARTH_FIRST_BLOCK` | 0 | Where to start on a chain not read yet: a block number, or `-1000` for the last thousand blocks |
+| `HEARTH_CATCH_UP_SHARE` | 100 | Percent of the time catching up may keep the node busy |
+| `HEARTH_CALL_GAS` | 30000000 | Gas cap of calls, test runs and trials before sending |
+| `HEARTH_TRACE_GAS` | 1000000 | Opcode steps (for source lines) only for runs up to this gas |
+| `HEARTH_ARTIFACTS` | none | Artifact directories of Foundry or Hardhat projects, comma-separated, e.g. `../my-project/out,../other/artifacts` |
+| `HEARTH_LABELS` | none | Files naming addresses, comma-separated; see "Names for addresses" |
+
+`npm run db:up` takes the database password from `HEARTH_DB_PASSWORD` (`hearth` when unset; Postgres keeps the one
+it was created with).
 The Postgres storage test runs when `HEARTH_TEST_DATABASE_URL` is set; point it at a database of its own
 (e.g. `…/hearth_test`), because a new schema version drops the tables a running Hearth reads. The contract test builds
 `test/fixtures/contracts` with `forge build --offline` and is skipped without forge.
@@ -51,17 +70,46 @@ a restart. Changing the chain still takes the dev token on top.
 `HEARTH_TLS_CERT` and `HEARTH_TLS_KEY` (PEM files; the certificate with its chain) switch the port to HTTPS. Without them
 password and token travel unencrypted, and the log says so. A renewed certificate needs a restart.
 
+Further guards, always on:
+
+- **Host names.** While only this machine reaches Hearth, it answers only to `localhost`, `127.0.0.1`, `[::1]` and the
+  names in `HEARTH_HOSTNAMES`. Otherwise a web page could point its own name at this machine and read Hearth through the
+  visitor's browser (DNS rebinding). Open to other machines, it answers to the names in `HEARTH_HOSTNAMES`, or to any
+  name when none are set, as the password guards it then.
+- **Changes** (dev controls, sending, uploads) are taken only as JSON and only from Hearth's own page; other pages
+  cannot send them through the visitor's browser. Each one is logged with the user name given at the login (any name
+  works, so it names the person without accounts) and the address it came from; the password never.
+- **Headers.** A Content-Security-Policy lets the page load scripts, styles, fonts and data only from Hearth, and no
+  other page may frame it. There is no HSTS: it would bind every port of the host to HTTPS, other services included.
+
+### Running on a shared server
+
+When others use the same node, e.g. a team's dev chain:
+
+- **Node.js** 24.24.0 or later (the security release of December 2026), e.g. in a container from the `node:24` image.
+- **Read-only** with `HEARTH_READ_ONLY=true`, unless everybody on the chain may move its clock and send as anyone.
+- **Start block** `HEARTH_FIRST_BLOCK=-10000` and `HEARTH_CATCH_UP_SHARE=20`: a long-running chain is not read from its
+  first block, and catching up leaves the node to the others most of the time.
+- **Reach** Hearth through an SSH tunnel (`ssh -L 7777:127.0.0.1:7777 server`), so it keeps listening on 127.0.0.1 and
+  no port is opened. Otherwise: password, HTTPS and `HEARTH_HOSTNAMES`.
+- **Database** with its own password (`HEARTH_DB_PASSWORD`, and the same in `HEARTH_DATABASE_URL`).
+- **Limits**: memory limits and log rotation for Hearth, Postgres and the node; every indexed block takes up room in
+  the database, about a kilobyte for an empty one.
+- **Install** with `npm ci --omit=dev --ignore-scripts`; `npm audit` should find nothing.
+- **Sources**: with `HEARTH_ARTIFACTS`, everybody who reaches Hearth reads the contracts' sources.
+
 ## What runs today
 
 The indexer reads every block of the Anvil chain into Postgres, up to 500 per tick: the block, its transactions and
-the logs of their receipts. It ticks once per second, and without a pause while it catches up with a long chain. An
+the logs of their receipts. It ticks once per second; while it catches up with a long chain it reads without a pause, unless
+`HEARTH_CATCH_UP_SHARE` is below 100. An
 empty block costs one RPC call (`eth_getBlockByNumber` with transactions), a block with transactions two more however
 many it has (`eth_getBlockReceipts` by block hash, `trace_block`); the calls of one tick travel together as a JSON-RPC
 batch. Block, transactions, logs and cursor are written in
 one database transaction.
 
 When Anvil restarts, the stored cursor block no longer exists on the chain; the indexer clears the chain and
-reads it again from genesis. The server sends `blocks`, `reset` and `verified` (contracts got their names) as
+reads it again from its first block (`HEARTH_FIRST_BLOCK`, genesis by default). The server sends `blocks`, `reset` and `verified` (contracts got their names) as
 server-sent events.
 
 The web app shows the newest blocks and transactions live, pages for a block, a transaction (with its logs)
@@ -110,7 +158,8 @@ differs (e.g. other comments). Hardhat 2 artifacts do not list immutables; contr
 with Foundry or Hardhat 3 artifacts.
 
 Artifacts come from the `HEARTH_ARTIFACTS` directories (build info and debug files are skipped) or as an
-upload on a contract's page. The directories are read at start and again when a new block with transactions
+upload on a contract's page. An upload needs the dev token: its ABI is taken as it is, so it could name functions
+falsely. It only improves a verification: a full match stays, and a partial one is not swapped for another partial one. The directories are read at start and again when a new block with transactions
 arrives and a build has added, removed or rewritten an artifact file since; then every contract not verified yet
 gets another try. Checking costs only a file listing. Contracts are verified when their block is indexed, those
 created by other contracts (factories) included; a contract's page shows who created it in which transaction.
@@ -139,7 +188,9 @@ With the build's source map, Hearth points from what happened to where it is wri
   up from an inner call, the call that failed. This takes the run's steps on opcode level (`opcodeTraces`), which
   costs nothing on Anvil. Anvil keeps the steps of mined transactions only when started with `--steps-tracing`;
   otherwise Hearth runs the transaction again as a call on the state before its block, which is the same run when
-  it came first in its block. Where that run does not match the call tree, no line is shown.
+  it came first in its block. Where that run does not match the call tree, no line is shown. Nodes send every step at
+  once and ignore step limits, so Hearth asks for them only for runs up to `HEARTH_TRACE_GAS` (a step costs at least one
+  gas) and one run at a time.
 
 
 ### Read contract
@@ -205,11 +256,12 @@ On a chain with dev controls (Anvil) the control panel moves the clock and chang
   clock.
 - Mine up to 20 blocks and set an address's ether balance.
 
-Changing needs a token, which the page sends in the `x-hearth-dev-token` header (a custom header, so other web pages
+Changing needs a token (so do sending and uploads), which the page sends in the `x-hearth-dev-token` header (a custom header, so other web pages
 cannot send requests to the panel without the browser asking first). Hearth creates one at random in
 `~/.hearth/dev-token` at the first start, readable by its user only, and keeps it; `HEARTH_DEV_TOKEN` overrides it. The log
 names the file, not the token. Enter it once per browser in the panel, or open `/dev#token=<token>` (the part after `#`
-stays in the browser and is never sent).
+stays in the browser and is never sent). With `HEARTH_READ_ONLY=true` there is no token and nothing changes: the panel
+shows the clock, writing functions offer only the test run, and uploads are off.
 
 ### Write contract (dev chains)
 
