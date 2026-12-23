@@ -31,7 +31,8 @@ const READ = {
   '--action-text': ['--ground', '--surface', '--action-soft'],
   '--on-action': ['--action', '--action-hover'],
   '--ok': ['--ground', '--surface', '--surface-raised', '--ok-soft'],
-  '--bad': ['--ground', '--surface', '--surface-raised', '--bad-soft']
+  '--bad': ['--ground', '--surface', '--surface-raised', '--bad-soft'],
+  ...Object.fromEntries(['keyword', 'type', 'string', 'number', 'comment'].map((kind) => [`--code-${kind}`, ['--surface', '--action-soft']]))
 };
 
 describe('themes', () => {

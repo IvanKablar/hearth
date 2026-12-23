@@ -17,7 +17,7 @@ import { tokenTransfersOf } from '../families/evm/token-transfers.ts';
 import { parseArtifact } from '../families/evm/verification.ts';
 import { EvmVerifier } from '../families/evm/verifier.ts';
 import { MemoryStorage } from '../storage/memory/memory-storage.ts';
-import { createApp } from './app.ts';
+import { createApp, type AppDeps } from './app.ts';
 import { LiveHub } from './live.ts';
 
 const chain = { id: 'anvil-local', family: 'evm' as const, name: 'Anvil anvil-local' };
@@ -107,9 +107,10 @@ interface Options {
   devToken?: string;
   devSnapshots?: boolean;
   storageAt?: (address: string, slot: bigint) => Promise<string>;
+  sources?: AppDeps['sources'];
 }
 
-function setup({ account, trace = null, traces = true, chainEvents = true, call, traceCall, callsAtOtherTimes = true, dev, block: blockOf, devToken, devSnapshots, storageAt }: Options = {}) {
+function setup({ account, trace = null, traces = true, chainEvents = true, call, traceCall, callsAtOtherTimes = true, dev, block: blockOf, devToken, devSnapshots, storageAt, sources }: Options = {}) {
   const adapter: ChainAdapter = {
     chain,
     capabilities: { ...ANVIL_CAPABILITIES, traces, chainEvents },
@@ -127,7 +128,7 @@ function setup({ account, trace = null, traces = true, chainEvents = true, call,
     ...(dev ? { dev } : {})
   };
   const storage = new MemoryStorage();
-  const app = createApp({ chains: [adapter], storage, live: new LiveHub(), devToken, devSnapshots });
+  const app = createApp({ chains: [adapter], storage, live: new LiveHub(), devToken, devSnapshots, ...(sources ? { sources } : {}) });
   const get = async (path: string) => {
     const response = await app.request(path);
     return { status: response.status, body: (await response.json()) as Record<string, unknown> & unknown[] };
@@ -403,6 +404,22 @@ describe('API for tokens and contracts', () => {
       layout: true, variables: [{ label: 'supply', type: 'uint256', slot: '0', offset: 0, value: '1234', note: null }]
     });
     expect((await withLayout.get(`/api/chains/anvil-local/addresses/${BOB}/storage`)).status).toBe(404);
+  });
+
+  it('gives the sources of a verified contract from its build, and says when they are not at hand', async () => {
+    const built = { main: 'src/Token.sol', files: [{ path: 'src/Token.sol', content: 'contract Token {}' }], missing: [] };
+    const asked: string[] = [];
+    const env = await withTokenBlocks(1, { sources: async (id) => (asked.push(id), built) });
+    expect((await env.get(`/api/chains/anvil-local/addresses/${TOKEN}/sources`)).status).toBe(404);
+
+    await verify(env, TOKEN, TOKEN_ARTIFACT);
+    expect((await env.get(`/api/chains/anvil-local/addresses/${TOKEN}/sources`)).body).toEqual(built);
+    expect(asked).toEqual([parseArtifact(TOKEN_ARTIFACT)!.id]);
+
+    const uploaded = await withTokenBlocks(1);
+    await verify(uploaded, TOKEN, TOKEN_ARTIFACT);
+    const none = await uploaded.get(`/api/chains/anvil-local/addresses/${TOKEN}/sources`);
+    expect([none.status, none.body.error]).toEqual([404, expect.stringContaining('not at hand')]);
   });
 
   it('sums the gas per called function and names it with the ABI', async () => {

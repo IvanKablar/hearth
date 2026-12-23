@@ -65,7 +65,16 @@ if (labelPaths.length > 0) console.log(`Labels: ${names} names from ${labelPaths
 const devToken = await devTokenFrom(process.env['HEARTH_DEV_TOKEN'], DEV_TOKEN_FILE);
 // `off` on nodes whose memory is tight: Anvil keeps every saved state in memory.
 const devSnapshots = process.env['HEARTH_DEV_SNAPSHOTS'] !== 'off';
-const app = createApp({ chains: [anvil], storage, live, labels: () => labelFiles.current(), password, devToken, devSnapshots });
+const app = createApp({
+  chains: [anvil],
+  storage,
+  live,
+  labels: () => labelFiles.current(),
+  sources: (artifactId) => artifacts.sourcesOf(artifactId),
+  password,
+  devToken,
+  devSnapshots
+});
 // The log names the file, not the token: logs may be read by more people than the controls are meant for.
 console.log(
   process.env['HEARTH_DEV_TOKEN']

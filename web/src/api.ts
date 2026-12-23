@@ -139,6 +139,15 @@ export interface StorageVariable {
   members?: StorageVariable[];
 }
 
+/** The sources a verified contract was built from, as far as the build left them. */
+export interface ContractSources {
+  /** Path of the file that defines the contract. */
+  main: string;
+  files: { path: string; content: string }[];
+  /** Files the build used that cannot be shown, with the reason. */
+  missing: { path: string; reason: string }[];
+}
+
 export interface StorageView {
   /** False when the build gave no storage layout. */
   layout: boolean;

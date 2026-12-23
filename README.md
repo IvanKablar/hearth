@@ -118,6 +118,19 @@ With a verified contract, calls, logs
 and errors are decoded with its ABI; well-known token events are decoded without one. After a chain reset the
 verifications are forgotten (Anvil reuses addresses), the artifacts stay.
 
+### Source code
+
+A verified contract's page shows the sources it was built from, as a file tree with line numbers (`#L42` marks a
+line). Hearth takes them from the build, nothing is compiled or fetched:
+
+- Hardhat 2 and 3: the build info the artifact names holds every file of the compilation.
+- Foundry: its build info holds no sources, but the artifact's metadata lists each file with its hash. Hearth reads
+  the files from the project (the folder with `foundry.toml` above the artifact directory) and shows only those
+  whose hash still matches, so what is shown is what was compiled.
+
+Files that cannot be shown are listed with the reason (changed since the build, not found, build info gone). An
+uploaded artifact brings no sources.
+
 
 ### Read contract
 

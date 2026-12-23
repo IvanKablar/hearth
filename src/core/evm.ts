@@ -200,6 +200,15 @@ export interface EvmArtifact {
   readonly storageLayout: StorageLayout | null;
 }
 
+/** The sources a verified contract was built from, as far as the build left them at hand. */
+export interface EvmSources {
+  /** Path of the file that defines the contract. */
+  readonly main: string;
+  readonly files: readonly { readonly path: string; readonly content: string }[];
+  /** Files the build used that cannot be shown, with the reason. */
+  readonly missing: readonly { readonly path: string; readonly reason: string }[];
+}
+
 /**
  * `full`: the deployed code equals the artifact, metadata included, so it was built from the same sources.
  * `partial`: equal except for the metadata hash, e.g. other comments or file paths.

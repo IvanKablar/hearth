@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { keccak256, stringToHex } from 'viem';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MemoryStorage } from '../../storage/memory/memory-storage.ts';
 import { ArtifactDirectories } from './verifier.ts';
@@ -49,6 +50,23 @@ describe('ArtifactDirectories', () => {
     await mkdir(join(out, 'B.sol'));
     await writeFile(join(out, 'B.sol', 'B.json'), artifact('0x6000'));
     expect(await directories.refresh()).toEqual([{ directory: out, artifacts: 2 }]);
+  });
+
+  it('gives the sources of an artifact it read, none for others', async () => {
+    const text = 'contract A {}\n';
+    await mkdir(join(root, 'src'));
+    await writeFile(join(root, 'src', 'A.sol'), text);
+    await writeFile(join(root, 'foundry.toml'), '');
+    const json = JSON.parse(artifact('0x6080')) as { metadata: Record<string, unknown> };
+    json.metadata['sources'] = { 'src/A.sol': { keccak256: keccak256(stringToHex(text)) } };
+    await writeFile(join(out, 'A.sol', 'A.json'), JSON.stringify(json));
+    const storage = new MemoryStorage();
+    const directories = new ArtifactDirectories([out], storage);
+    await directories.refresh();
+
+    const [stored] = await storage.artifacts();
+    expect(await directories.sourcesOf(stored!.id)).toEqual({ main: 'src/A.sol', files: [{ path: 'src/A.sol', content: text }], missing: [] });
+    expect(await directories.sourcesOf('src/B.sol:B:000000000000')).toBeNull();
   });
 
   it('waits for a directory that is missing, e.g. during a clean build', async () => {

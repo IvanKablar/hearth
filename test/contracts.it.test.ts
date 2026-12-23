@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { encodeDeployData, encodeFunctionData, getContractAddress, type Abi, type Hex } from 'viem';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AnvilAdapter } from '../src/families/evm/adapters/anvil/anvil-adapter.ts';
-import { EvmVerifier, readArtifactFiles } from '../src/families/evm/verifier.ts';
+import { ArtifactDirectories, EvmVerifier } from '../src/families/evm/verifier.ts';
 import { Indexer } from '../src/indexer/indexer.ts';
 import { createApp } from '../src/server/app.ts';
 import { LiveHub } from '../src/server/live.ts';
@@ -93,9 +93,10 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     adapter = new AnvilAdapter('test', `http://127.0.0.1:${port}`);
     storage = new MemoryStorage();
     await new Indexer(adapter, storage, () => {}).tick();
-    await storage.saveArtifacts(await readArtifactFiles(join(FIXTURES, 'out')));
+    const directories = new ArtifactDirectories([join(FIXTURES, 'out')], storage);
+    await directories.refresh();
     await new EvmVerifier(adapter, storage).verifyCreatedContracts();
-    const app = createApp({ chains: [adapter], storage, live: new LiveHub() });
+    const app = createApp({ chains: [adapter], storage, live: new LiveHub(), sources: (id) => directories.sourcesOf(id) });
     api = async (path) => (await (await app.request(`/api/chains/test${path}`)).json()) as Record<string, unknown>;
     post = async (path, body) => {
       const response = await app.request(`/api/chains/test${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
@@ -129,6 +130,15 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     });
     expect(await api(`/addresses/${created[1]}`)).toMatchObject({ creation: { creator: factory, transactionHash: hashes['createTwice'] } });
     expect(await api(`/addresses/${token}`)).toMatchObject({ creation: { creator: accounts[0], direct: true } });
+  });
+
+  it('shows the sources a verified contract was built from, read from the Foundry project', async () => {
+    const sources = (await api(`/addresses/${token}/sources`)) as unknown as { main: string; files: { path: string; content: string }[]; missing: unknown[] };
+
+    expect(sources.main).toBe('src/HearthTestToken.sol');
+    expect(sources.files.map((file) => file.path)).toEqual(['src/HearthTestToken.sol']);
+    expect(sources.files[0]!.content).toContain('contract HearthTestToken {');
+    expect(sources.missing).toEqual([]);
   });
 
   it('reads view functions of verified contracts against the latest state, a library included', async () => {

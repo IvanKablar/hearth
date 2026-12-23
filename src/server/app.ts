@@ -8,6 +8,7 @@ import type {
   ChainAdapter,
   EvmCallFrame,
   EvmLog,
+  EvmSources,
   EvmTransaction,
   EvmVerifiedContract,
   LogPosition,
@@ -29,6 +30,8 @@ export interface AppDeps {
   readonly live: LiveHub;
   /** Names for addresses of a chain, e.g. from a deployment's output; none when left out. */
   readonly labels?: (chainId: string) => Promise<Readonly<Record<string, string>>>;
+  /** The sources of an artifact, from the build it came from; null when they are not at hand. None when left out. */
+  readonly sources?: (artifactId: string) => Promise<EvmSources | null>;
   /** Asked by the browser for page, API and live updates (HTTP Basic Auth, any user name); nothing is asked when left out. */
   readonly password?: string | null;
   /** Token for the dev controls (header `x-hearth-dev-token`); without one they only read. */
@@ -116,7 +119,7 @@ function addressesIn(frame: EvmCallFrame): string[] {
 }
 
 /** The HTTP API. Page, API and live updates share one port. */
-export function createApp({ chains, storage, live, labels, password, devToken, devSnapshots = true }: AppDeps): Hono {
+export function createApp({ chains, storage, live, labels, sources, password, devToken, devSnapshots = true }: AppDeps): Hono {
   const app = new Hono();
   // First of all, so that it covers everything added later, the page's files included.
   if (password) app.use(basicAuth({ realm: 'Hearth', verifyUser: (_name, given) => tokenMatches(password, given) }));
@@ -490,6 +493,21 @@ export function createApp({ chains, storage, live, labels, password, devToken, d
     const layout = contract.artifact.storageLayout;
     if (!layout) return c.json({ layout: false, variables: [] });
     return c.json({ layout: true, variables: await readStorage(layout, (slot) => chain.storageAt(address, slot)) });
+  });
+
+  // The sources a verified contract was built from, read from the build whose artifact verified it.
+  app.get('/api/chains/:id/addresses/:address/sources', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const address = c.req.param('address').toLowerCase();
+    if (!ADDRESS.test(address)) return notAnAddress(c, address);
+    const contract = await verifiers.get(chain.chain.id)!.verified(address).catch(() => null);
+    if (!contract) return notFound(c, `Verified contract ${address}`);
+    const found = sources ? await sources(contract.artifact.id).catch(() => null) : null;
+    if (!found) {
+      return c.json({ error: `The sources of ${contract.artifact.name} are not at hand: they come with the builds in HEARTH_ARTIFACTS, not with an uploaded artifact` }, 404);
+    }
+    return c.json(found);
   });
 
   // Gas per called function of a contract, from the transactions sent straight to it; named with its ABI when verified.

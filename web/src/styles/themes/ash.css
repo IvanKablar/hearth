@@ -26,6 +26,13 @@
   --bad: #ad1f3f;
   --bad-soft: #f8dde3;
 
+  /* Source code: embers for the words of the language, cool tones for what a program names. */
+  --code-keyword: #a63c0b;
+  --code-type: #0e6878;
+  --code-string: #765300;
+  --code-number: #7a3d8e;
+  --code-comment: #5b6676;
+
   --heat-0: #f79400;
   --heat-1: #ee7412;
   --heat-2: #da5120;

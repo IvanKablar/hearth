@@ -1,5 +1,5 @@
 import { Fragment, useContext, useEffect, useMemo, useState, type ChangeEvent } from 'react';
-import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type FunctionGas, type LogPage, type StorageVariable, type StorageView, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
+import { getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type ContractSources, type FunctionGas, type LogPage, type StorageVariable, type StorageView, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
 import { AsOf, ReadFunctions, WriteFunctions } from '../contract-functions.tsx';
 import { DateActionsContext, type DateActions } from '../date-value.tsx';
 import { inputValueOf } from '../dates.ts';
@@ -9,6 +9,7 @@ import { TransactionTable } from '../transaction-table.tsx';
 import { TransferTable } from '../transfer-table.tsx';
 import { AddressMark } from '../ui/address-mark.tsx';
 import { Copy } from '../ui/copy.tsx';
+import { SourceView } from '../source-view.tsx';
 import { Loading } from '../ui/loading.tsx';
 import { SectionNav } from '../ui/section-nav.tsx';
 import styles from './address.module.css';
@@ -89,6 +90,8 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
   const [gas, setGas] = useState<FunctionGas[] | null>(null);
   const [storageView, setStorageView] = useState<StorageView | null>(null);
   const [storageError, setStorageError] = useState('');
+  const [sources, setSources] = useState<ContractSources | null>(null);
+  const [sourcesError, setSourcesError] = useState('');
   const name = useContext(LabelsContext)[address.toLowerCase()];
   const base = `/api/chains/${chain.id}/addresses/${address}`;
   const verified = details?.contract?.address ?? null;
@@ -178,6 +181,7 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
   const showTransfers = transfers && transfers.transfers.length > 0;
   const showEvents = events && events.logs.length > 0;
   const sections = [
+    { id: 'source', name: 'Source', shown: contract },
     { id: 'read', name: 'Read', shown: functions },
     { id: 'storage', name: 'Storage', shown: functions },
     { id: 'write-contract', name: 'Write', shown: functions && chain.capabilities.devControls },
@@ -255,6 +259,31 @@ export function AddressPage({ chain, address }: { chain: Chain; address: string 
       )}
 
       <SectionNav sections={sections} />
+
+      {contract && (
+        <section>
+          <h2 id="source">Source</h2>
+          {sources ? (
+            <SourceView sources={sources} />
+          ) : (
+            <>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => {
+                  setSourcesError('');
+                  getJson<ContractSources>(`${base}/sources`)
+                    .then(setSources)
+                    .catch((e: unknown) => setSourcesError(messageOf(e)));
+                }}
+              >
+                Show the source code
+              </button>
+              {sourcesError && <p className="error">{sourcesError}</p>}
+            </>
+          )}
+        </section>
+      )}
 
       {functions && (
         <section>

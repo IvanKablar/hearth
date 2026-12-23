@@ -28,6 +28,13 @@
   --bad: #ff8a9b;
   --bad-soft: #3b1d28;
 
+  /* Source code: embers for the words of the language, cool tones for what a program names. */
+  --code-keyword: #f4a46e;
+  --code-type: #80c8d6;
+  --code-string: #dcc47c;
+  --code-number: #d3a4e8;
+  --code-comment: #8f9aaa;
+
   /* Iron cooling down: how old a block is, newest first. */
   --heat-0: #fff0c4;
   --heat-1: #ffc34f;

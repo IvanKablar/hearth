@@ -1,0 +1,142 @@
+/* Files on the left, the chosen one on the right; one under the other on narrow screens. */
+.view {
+  display: grid;
+  grid-template-columns: minmax(12rem, 17rem) minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+}
+
+@media (max-width: 52rem) {
+  .view {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.files {
+  max-height: 70vh;
+  overflow: auto;
+  padding: var(--space-2);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  font-size: var(--text-s);
+}
+
+.tree {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree .tree {
+  margin-left: var(--space-2);
+  padding-left: var(--space-2);
+  border-left: 1px solid var(--line);
+}
+
+.tree summary {
+  padding: 2px var(--space-1);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.file {
+  justify-content: space-between;
+  width: 100%;
+  min-height: 0;
+  padding: 2px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  color: var(--link);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.file:hover,
+.file[aria-current='true'] {
+  background: var(--link-soft);
+}
+
+.file[aria-current='true'] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.code {
+  min-width: 0;
+  border-radius: var(--radius-m);
+  background: var(--surface);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-s);
+  overflow-wrap: anywhere;
+}
+
+.lines {
+  max-height: 70vh;
+  margin: 0;
+  padding-block: var(--space-2);
+  overflow: auto;
+  font-size: var(--text-s);
+  line-height: 1.55;
+  tab-size: 4;
+}
+
+.line {
+  display: block;
+  min-height: 1lh;
+  padding-right: var(--space-4);
+}
+
+/* A line someone links to, e.g. #L42. */
+.line:target {
+  background: var(--action-soft);
+}
+
+.gutter {
+  display: inline-block;
+  width: 4.5em;
+  padding-right: var(--space-3);
+  color: var(--muted);
+  text-align: right;
+  user-select: none;
+}
+
+.comment {
+  color: var(--code-comment);
+  font-style: italic;
+}
+
+.string {
+  color: var(--code-string);
+}
+
+.number {
+  color: var(--code-number);
+}
+
+.keyword {
+  color: var(--code-keyword);
+}
+
+.type {
+  color: var(--code-type);
+}
+
+.missing {
+  margin-top: var(--space-3);
+  font-size: var(--text-s);
+}
+
+.missing ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}

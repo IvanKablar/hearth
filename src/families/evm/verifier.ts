@@ -1,27 +1,32 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import type { BlockHeader, ChainAdapter, EvmArtifact, EvmVerifiedContract, Storage, StorageLayout } from '../../core/index.ts';
+import type { BlockHeader, ChainAdapter, EvmArtifact, EvmSources, EvmVerifiedContract, Storage, StorageLayout } from '../../core/index.ts';
+import { projectRootOf, readSources, sourceLocationOf, type SourceLocation } from './sources.ts';
 import { matchCode, parseArtifact, storageLayoutOf } from './verification.ts';
 
 /**
- * Reads all Foundry or Hardhat artifacts below a directory (`out/` or `artifacts/`).
- * Debug files and Hardhat's build info are skipped; so is every file that is no artifact.
+ * Reads all Foundry or Hardhat artifacts below a directory (`out/` or `artifacts/`), with where the sources
+ * of each lie, by artifact id. Debug files and Hardhat's build info are skipped; so is every file that is no artifact.
  */
-export async function readArtifactFiles(directory: string): Promise<EvmArtifact[]> {
+export async function readArtifactDirectory(directory: string): Promise<{ artifacts: EvmArtifact[]; sources: Map<string, SourceLocation> }> {
   const files = await artifactFiles(directory);
   const artifacts: EvmArtifact[] = [];
+  const sources = new Map<string, SourceLocation>();
   const layouts = new HardhatLayouts(directory);
+  const root = await projectRootOf(directory);
   for (const file of files) {
     try {
       const json = JSON.parse(await readFile(join(directory, file), 'utf8')) as Record<string, unknown>;
       const artifact = parseArtifact(json, basename(file, '.json'));
       if (!artifact) continue;
       artifacts.push(artifact.storageLayout ? artifact : { ...artifact, storageLayout: await layouts.of(json) });
+      const location = await sourceLocationOf(json, file, directory, root);
+      if (location) sources.set(artifact.id, location);
     } catch {
       // Not JSON or not an artifact.
     }
   }
-  return artifacts;
+  return { artifacts, sources };
 }
 
 /**
@@ -73,6 +78,8 @@ export class ArtifactDirectories {
   private readonly directories: readonly string[];
   private readonly storage: Storage;
   private readonly fingerprints = new Map<string, string>();
+  /** Where the sources of each artifact lie, by directory and artifact id, as of the directory's last read. */
+  private readonly sources = new Map<string, Map<string, SourceLocation>>();
 
   constructor(directories: readonly string[], storage: Storage) {
     this.directories = directories;
@@ -95,12 +102,25 @@ export class ArtifactDirectories {
         continue;
       }
       if (fingerprint === this.fingerprints.get(directory)) continue;
-      const artifacts = await readArtifactFiles(directory);
+      const { artifacts, sources } = await readArtifactDirectory(directory);
       await this.storage.saveArtifacts(artifacts);
+      this.sources.set(directory, sources);
       this.fingerprints.set(directory, fingerprint);
       read.push({ directory, artifacts: artifacts.length });
     }
     return read;
+  }
+
+  /**
+   * The sources of an artifact from the directories as last read; null when none of them holds it,
+   * e.g. after a new build or for an uploaded artifact.
+   */
+  async sourcesOf(artifactId: string): Promise<EvmSources | null> {
+    for (const locations of this.sources.values()) {
+      const location = locations.get(artifactId);
+      if (location) return readSources(location);
+    }
+    return null;
   }
 }
 

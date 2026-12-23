@@ -101,7 +101,7 @@ function Page({ chain, path }: { chain: Chain; path: string }) {
   const [, section, id] = path.split('/');
   if (section === 'block' && id) return <BlockPage chain={chain} reference={id} />;
   if (section === 'tx' && id) return <TransactionPage chain={chain} hash={id} />;
-  if (section === 'address' && id) return <AddressPage chain={chain} address={id} />;
+  if (section === 'address' && id) return <AddressPage key={id} chain={chain} address={id} />;
   if (section === 'token' && id) return <TokenPage chain={chain} address={id} />;
   if (section === 'contracts') return <ContractsPage chain={chain} />;
   if (section === 'events' && chain.capabilities.chainEvents) return <EventsPage chain={chain} />;
