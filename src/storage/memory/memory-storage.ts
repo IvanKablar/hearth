@@ -3,6 +3,7 @@ import type {
   BlockHeader,
   BlockRange,
   ChainCursor,
+  ContractPosition,
   EvmArtifact,
   EvmContractCreation,
   EvmEmittedEvent,
@@ -13,6 +14,7 @@ import type {
   EvmTokenHolder,
   EvmTokenTransfer,
   EvmTransaction,
+  EvmUnverifiedContract,
   EvmVerifiedContract,
   LogFilter,
   LogPosition,
@@ -75,6 +77,10 @@ export class MemoryStorage implements Storage {
 
   async latestBlocks(chainId: string, limit: number): Promise<BlockHeader[]> {
     return this.blocksOf(chainId).slice(-limit).reverse().map((block) => block.header);
+  }
+
+  async firstBlock(chainId: string): Promise<bigint | null> {
+    return this.blocksOf(chainId)[0]?.header.number ?? null;
   }
 
   async block(chainId: string, number: bigint): Promise<BlockHeader | null> {
@@ -177,6 +183,32 @@ export class MemoryStorage implements Storage {
 
   async contractCreation(chainId: string, address: string): Promise<EvmContractCreation | null> {
     return this.creationsOf(chainId).findLast((creation) => creation.address === address) ?? null;
+  }
+
+  async contractCreations(chainId: string, addresses: readonly string[]): Promise<EvmContractCreation[]> {
+    const wanted = new Set(addresses);
+    return this.creationsOf(chainId).filter((creation) => wanted.has(creation.address));
+  }
+
+  async unverifiedContracts(
+    chainId: string,
+    limit: number,
+    { events, before }: { events: boolean; before?: ContractPosition }
+  ): Promise<EvmUnverifiedContract[]> {
+    const seen = new Map<string, EvmUnverifiedContract>();
+    const see = (address: string, block: bigint, created: boolean) => {
+      const known = seen.get(address);
+      seen.set(address, { address, lastBlock: known && known.lastBlock > block ? known.lastBlock : block, created: created || !!known?.created });
+    };
+    for (const creation of this.creationsOf(chainId)) see(creation.address, creation.blockNumber, true);
+    if (events) for (const log of this.blocksOf(chainId).flatMap((block) => block.logs)) see(log.address, log.blockNumber, false);
+    const verified = this.verified.get(chainId);
+    // Newest first, then by address downwards, as the pages continue.
+    const later = (a: ContractPosition, b: ContractPosition) => (a.lastBlock !== b.lastBlock ? a.lastBlock > b.lastBlock : a.address > b.address);
+    return [...seen.values()]
+      .filter((contract) => !verified?.has(contract.address) && (!before || later(before, contract)))
+      .sort((a, b) => (later(a, b) ? -1 : 1))
+      .slice(0, limit);
   }
 
   private transfersOf(chainId: string): EvmTokenTransfer[] {

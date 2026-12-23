@@ -20,6 +20,7 @@ import type {
   EvmTokenInfo,
   EvmTokenTransfer,
   EvmTransaction,
+  EvmUnverifiedContract,
   EvmVerifiedContract,
   TokenStandard,
   VerificationMatch
@@ -209,6 +210,12 @@ export interface TransactionPosition {
   readonly index: number;
 }
 
+/** Where a contract sits in a list of contracts by last activity. A page continues before such a position. */
+export interface ContractPosition {
+  readonly lastBlock: bigint;
+  readonly address: string;
+}
+
 /** Where a log sits in the chain. A page of logs continues before such a position. */
 export interface LogPosition {
   readonly blockNumber: bigint;
@@ -239,6 +246,8 @@ export interface Storage {
   clearChain(chainId: string): Promise<void>;
   /** The newest blocks, newest first. */
   latestBlocks(chainId: string, limit: number): Promise<BlockHeader[]>;
+  /** The number of the oldest stored block, or null before any block was stored. */
+  firstBlock(chainId: string): Promise<bigint | null>;
   block(chainId: string, number: bigint): Promise<BlockHeader | null>;
   blockByHash(chainId: string, hash: string): Promise<BlockHeader | null>;
   /** The transactions of a block in block order. */
@@ -270,6 +279,14 @@ export interface Storage {
   createdContracts(chainId: string, blocks?: BlockRange): Promise<string[]>;
   /** How the contract at the address was created, or null when no stored block created it. */
   contractCreation(chainId: string, address: string): Promise<EvmContractCreation | null>;
+  /** How these contracts were created, as far as stored blocks created them. */
+  contractCreations(chainId: string, addresses: readonly string[]): Promise<EvmContractCreation[]>;
+  /**
+   * Contracts seen in the stored blocks that are not verified: created there or, with `events`, emitting events there.
+   * Most recently active first; with `before`, the page continues after the previous one. Searching all logs is only
+   * for `capabilities.chainEvents`.
+   */
+  unverifiedContracts(chainId: string, limit: number, options: { events: boolean; before?: ContractPosition }): Promise<EvmUnverifiedContract[]>;
 
   /** Token transfers of a transaction in log order. */
   transactionTokenTransfers(chainId: string, hash: string): Promise<EvmTokenTransfer[]>;

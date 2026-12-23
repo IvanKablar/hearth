@@ -173,7 +173,10 @@ verifications are forgotten (Anvil reuses addresses), the artifacts stay.
 
 Contracts created before the first indexed block (`HEARTH_FIRST_BLOCK`) are verified when their page is opened.
 Named addresses (`HEARTH_LABELS`) are tried at start and whenever a label file or the artifacts change, so they are
-listed without being opened.
+listed without being opened. The contracts page also lists the contracts Hearth saw but did not verify: created in the
+indexed blocks, emitting events there (on chains meant for it) or named. Each build of a contract is kept as its
+own artifact, and the list shows a version (a hash of the code) and when each contract was created. A contract
+from an older build matches once that build is added as another directory in `HEARTH_ARTIFACTS`.
 
 ### Source code
 

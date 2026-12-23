@@ -221,4 +221,39 @@ describe.skipIf(!url)('PostgresStorage tokens and verification (integration)', (
     expect(await storage.verifiedContract(tokenChain, A!)).toBeNull();
     expect((await storage.artifacts()).some((a) => a.id === artifact.id)).toBe(true);
   });
+  it('lists contracts seen but not verified, most recently active first, and how they were created', async () => {
+    const seenChain = `${chainId}-seen`;
+    const [C, D, E] = ['c', 'd', 'e'].map((x) => `0x${x.repeat(40)}`) as [string, string, string];
+    const at = (number: bigint, emitters: string[], created: string[]): BlockData => ({
+      family: 'evm',
+      header: { ...header(number), chainId: seenChain, transactionCount: 0 },
+      transactions: [],
+      logs: emitters.map((address, index) => ({ chainId: seenChain, blockNumber: number, index, transactionHash: `0xs${number}`, address, topics: ['0x1'], data: '0x' })),
+      tokenTransfers: [],
+      contractCreations: created.map((address) => ({ chainId: seenChain, address, blockNumber: number, transactionHash: `0xs${number}`, creator: '0xa', direct: true }))
+    });
+    await storage.saveBlocks(seenChain, [at(5n, [C], [D]), at(6n, [D], []), at(7n, [C, E], [])]);
+    try {
+      const all = await storage.unverifiedContracts(seenChain, 10, { events: true });
+      const first = await storage.unverifiedContracts(seenChain, 1, { events: true });
+
+      expect(await storage.firstBlock(seenChain)).toBe(5n);
+      expect(all).toEqual([
+        { address: E, lastBlock: 7n, created: false },
+        { address: C, lastBlock: 7n, created: false },
+        { address: D, lastBlock: 6n, created: true }
+      ]);
+      expect(await storage.unverifiedContracts(seenChain, 10, { events: true, before: first.at(-1) })).toEqual(all.slice(1));
+      expect(await storage.unverifiedContracts(seenChain, 10, { events: false })).toEqual([{ address: D, lastBlock: 5n, created: true }]);
+      expect(await storage.contractCreations(seenChain, [D, C])).toMatchObject([{ address: D, blockNumber: 5n, transactionHash: '0xs5' }]);
+      expect(await storage.contractCreations(seenChain, [])).toEqual([]);
+
+      const artifact = { id: `it-seen-${Date.now()}`, name: 'E', sourcePath: 'src/E.sol', compiler: null, abi: [], runtimeCode: '0x00', maskedRanges: [], storageLayout: null };
+      await storage.saveArtifacts([artifact]);
+      await storage.saveVerifiedContract(seenChain, E, artifact.id, 'full');
+      expect((await storage.unverifiedContracts(seenChain, 10, { events: true })).map((contract) => contract.address)).toEqual([C, D]);
+    } finally {
+      await storage.clearChain(seenChain);
+    }
+  });
 });

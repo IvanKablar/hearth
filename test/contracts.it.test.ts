@@ -142,6 +142,17 @@ describe.skipIf(!hasForge())('Contracts on Anvil (integration)', () => {
     expect(await verifier.verifyAddresses([token, caller])).toBe(0);
   });
 
+  it('tells version and creation of each verified contract and has none left unverified', async () => {
+    const contracts = (await api('/contracts')) as unknown as { address: string; version: string; creation: unknown }[];
+
+    expect(contracts.find((contract) => contract.address === token)).toMatchObject({
+      version: expect.stringMatching(/^[0-9a-f]{12}$/),
+      creation: { blockNumber: expect.any(String), transactionHash: expect.any(String), timestamp: expect.any(Number) }
+    });
+    expect(contracts.every((contract) => contract.creation !== null)).toBe(true);
+    expect(await api('/contracts/unverified')).toEqual({ contracts: [], next: null });
+  });
+
   it('names the factory as creator of the tokens it created', async () => {
     expect(await api(`/addresses/${created[0]}`)).toMatchObject({
       creation: { creator: factory, direct: false, transactionHash: hashes['create'] },

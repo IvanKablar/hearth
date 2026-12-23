@@ -8,6 +8,7 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { streamSSE } from 'hono/streaming';
 import type {
   ChainAdapter,
+  ContractPosition,
   EvmArtifact,
   EvmCallFrame,
   EvmLog,
@@ -162,11 +163,27 @@ function transferPosition(value: string | undefined): TransferPosition | undefin
   return match ? { blockNumber: BigInt(match[1]!), logIndex: Number(match[2]), batchIndex: Number(match[3]) } : undefined;
 }
 
-/** What the API tells about a verified contract; the ABI stays on the server. */
+/** `<block>-<address>` of the last contract of the previous page. */
+function contractPosition(value: string | undefined): ContractPosition | undefined {
+  const match = value?.match(/^(\d+)-(0x[0-9a-f]{40})$/);
+  return match ? { lastBlock: BigInt(match[1]!), address: match[2]! } : undefined;
+}
+
+/**
+ * What the API tells about a verified contract; the ABI stays on the server. The version is the code's hash from
+ * the artifact id: two builds of a contract with the same name differ in it.
+ */
 function contractSummary(contract: EvmVerifiedContract | null) {
   if (!contract) return null;
   const { artifact } = contract;
-  return { address: contract.address, match: contract.match, name: artifact.name, sourcePath: artifact.sourcePath, compiler: artifact.compiler };
+  return {
+    address: contract.address,
+    match: contract.match,
+    name: artifact.name,
+    sourcePath: artifact.sourcePath,
+    compiler: artifact.compiler,
+    version: artifact.id.split(':').at(-1) ?? ''
+  };
 }
 
 /** The JSON body, or undefined when it is none. */
@@ -347,7 +364,16 @@ export function createApp({
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
 
   // `readOnly`: this Hearth takes no changes at all, so the page offers none.
-  app.get('/api/chains', (c) => c.json(chains.map(({ chain, capabilities }) => ({ ...chain, capabilities, readOnly: !devToken }))));
+  // With the oldest stored block: what was created before it is not known to Hearth.
+  app.get('/api/chains', async (c) =>
+    c.json(
+      plain(
+        await Promise.all(
+          chains.map(async ({ chain, capabilities }) => ({ ...chain, capabilities, readOnly: !devToken, firstBlock: await storage.firstBlock(chain.id) }))
+        )
+      )
+    )
+  );
 
   // Names for addresses of the chain: address → name.
   app.get('/api/chains/:id/labels', async (c) => {
@@ -684,11 +710,63 @@ export function createApp({
     );
   });
 
-  // All verified contracts of the chain.
+  /** When the contracts were created, by address, as far as stored blocks created them: block, time and transaction. */
+  const creationsOf = async (chainId: string, addresses: readonly string[]) => {
+    const creations = await storage.contractCreations(chainId, addresses);
+    const times = new Map<bigint, number | null>();
+    for (const { blockNumber } of creations) {
+      if (!times.has(blockNumber)) times.set(blockNumber, (await storage.block(chainId, blockNumber))?.timestamp ?? null);
+    }
+    return new Map(
+      creations.map(({ address, blockNumber, transactionHash }) => [address, { blockNumber, transactionHash, timestamp: times.get(blockNumber) ?? null }])
+    );
+  };
+
+  // All verified contracts of the chain, with when they were created.
   app.get('/api/chains/:id/contracts', async (c) => {
     const chain = chainOf(c);
     if (!chain) return unknownChain(c);
-    return c.json((await storage.verifiedContracts(chain.chain.id)).map(contractSummary));
+    const contracts = await storage.verifiedContracts(chain.chain.id);
+    const creations = await creationsOf(chain.chain.id, contracts.map((contract) => contract.address));
+    return c.json(plain(contracts.map((contract) => ({ ...contractSummary(contract), creation: creations.get(contract.address) ?? null }))));
+  });
+
+  // Contracts Hearth has seen but not verified, most recently active first; opening one tries the verification.
+  // Named addresses with code come first on the first page when the stored blocks never saw them.
+  app.get('/api/chains/:id/contracts/unverified', async (c) => {
+    const chain = chainOf(c);
+    if (!chain) return unknownChain(c);
+    const id = chain.chain.id;
+    const events = chain.capabilities.chainEvents;
+    const limit = limitOf(c, 50);
+    const before = contractPosition(c.req.query('before'));
+    const seen = await storage.unverifiedContracts(id, limit, { events, before });
+    const named: string[] = [];
+    if (!before && labels) {
+      const names = Object.keys(await labels(id));
+      const verified = new Set((await storage.verifiedContracts(id, names)).map((contract) => contract.address));
+      for (const address of names) {
+        if (verified.has(address)) continue;
+        const inBlocks = (await storage.contractCreation(id, address)) || (events && (await storage.addressLogs(id, address, 1)).length > 0);
+        if (!inBlocks && (await chain.account(address).catch(() => null))?.isContract) named.push(address);
+      }
+    }
+    const creations = await creationsOf(id, seen.map((contract) => contract.address));
+    const last = seen.at(-1);
+    return c.json(
+      plain({
+        contracts: [
+          ...named.map((address) => ({ address, seenAs: 'named', lastBlock: null, creation: null })),
+          ...seen.map(({ address, lastBlock, created }) => ({
+            address,
+            seenAs: created ? 'created' : 'events',
+            lastBlock,
+            creation: creations.get(address) ?? null
+          }))
+        ],
+        next: seen.length === limit && last ? `${last.lastBlock}-${last.address}` : null
+      })
+    );
   });
 
   // Verifies the contract at the address against an uploaded Foundry or Hardhat artifact; a change, so it takes the token.

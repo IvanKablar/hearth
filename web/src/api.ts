@@ -8,6 +8,8 @@ export interface Chain {
   capabilities: { devControls: boolean; traces: boolean; blockTraces: boolean; chainEvents: boolean; opcodeTraces: boolean; finality: string[]; reorgs: boolean; resets: boolean };
   /** This Hearth takes no changes: no dev controls, no sending, no uploads. */
   readOnly: boolean;
+  /** The oldest block Hearth read; what was created before it, it did not see. Null before the first block. */
+  firstBlock: string | null;
 }
 
 /** The dev chain now, and the waypoints to go back to (the chain right before each time jump). */
@@ -91,6 +93,36 @@ export interface Contract {
   name: string;
   sourcePath: string;
   compiler: string | null;
+  /** A hash of the compiled code: two builds of a contract with the same name differ in it. */
+  version: string;
+}
+
+/** When a contract was created, as far as Hearth read the block. */
+export interface CreatedAt {
+  blockNumber: string;
+  transactionHash: string;
+  /** Unix seconds; null when the block is not stored. */
+  timestamp: number | null;
+}
+
+/** A verified contract in the list, with when it was created; null when that was before the blocks Hearth read. */
+export interface ListedContract extends Contract {
+  creation: CreatedAt | null;
+}
+
+/** A contract Hearth saw but did not verify: named, created in the blocks it read, or emitting events there. */
+export interface UnverifiedContract {
+  address: string;
+  seenAs: 'named' | 'created' | 'events';
+  /** The last block Hearth read in which it was created or emitted an event; null for named ones. */
+  lastBlock: string | null;
+  creation: CreatedAt | null;
+}
+
+export interface UnverifiedPage {
+  contracts: UnverifiedContract[];
+  /** Pass as `before` to get the next page; null on the last page. */
+  next: string | null;
 }
 
 export interface CallFrame {

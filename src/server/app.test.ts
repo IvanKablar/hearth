@@ -203,7 +203,8 @@ describe('API', () => {
   });
 
   it('lists the chains with their capabilities', async () => {
-    expect((await setup().get('/api/chains')).body).toEqual([{ ...chain, capabilities: ANVIL_CAPABILITIES, readOnly: false }]);
+    expect((await setup().get('/api/chains')).body).toEqual([{ ...chain, capabilities: ANVIL_CAPABILITIES, readOnly: false, firstBlock: null }]);
+    expect((await (await withBlocks(3)).get('/api/chains')).body).toMatchObject([{ firstBlock: '0' }]);
     expect((await setup({ readOnly: true }).get('/api/chains')).body).toMatchObject([{ readOnly: true }]);
   });
 
@@ -346,9 +347,41 @@ describe('API for tokens and contracts', () => {
 
     expect(result).toEqual({
       status: 200,
-      body: { address: TOKEN, match: 'full', name: 'Token', sourcePath: 'src/Token.sol', compiler: '0.8.24' }
+      body: { address: TOKEN, match: 'full', name: 'Token', sourcePath: 'src/Token.sol', compiler: '0.8.24', version: expect.stringMatching(/^[0-9a-f]{12}$/) }
     });
-    expect((await env.get('/api/chains/anvil-local/contracts')).body).toEqual([result.body]);
+    expect((await env.get('/api/chains/anvil-local/contracts')).body).toEqual([{ ...result.body, creation: null }]);
+  });
+
+  it('lists the contracts it saw but did not verify, most recently active first, until they are verified', async () => {
+    const env = await withTokenBlocks(2);
+    await env.storage.saveBlocks(chain.id, [block(3n), block(4n)]);
+    const list = async (query = '') => (await env.get(`/api/chains/anvil-local/contracts/unverified${query}`)).body;
+
+    expect(await list()).toEqual({
+      contracts: [
+        { address: BOB, seenAs: 'events', lastBlock: '4', creation: null },
+        { address: TOKEN, seenAs: 'events', lastBlock: '2', creation: null }
+      ],
+      next: null
+    });
+    expect(await list('?limit=1')).toMatchObject({ contracts: [{ address: BOB }], next: `4-${BOB}` });
+    expect(await list(`?limit=1&before=4-${BOB}`)).toMatchObject({ contracts: [{ address: TOKEN }] });
+
+    await verify(env, TOKEN, TOKEN_ARTIFACT);
+    expect(await list()).toEqual({ contracts: [{ address: BOB, seenAs: 'events', lastBlock: '4', creation: null }], next: null });
+  });
+
+  it('lists named contracts the stored blocks never showed, and searches events only on chains meant for it', async () => {
+    const named = createApp({
+      chains: [setup().adapter], storage: new MemoryStorage(), live: new LiveHub(), labels: async () => ({ [TOKEN]: 'Token', [ALICE]: 'Owner' })
+    });
+    const quiet = await withTokenBlocks(2, { chainEvents: false });
+
+    expect(await (await named.request('/api/chains/anvil-local/contracts/unverified')).json()).toEqual({
+      contracts: [{ address: TOKEN, seenAs: 'named', lastBlock: null, creation: null }],
+      next: null
+    });
+    expect((await quiet.get('/api/chains/anvil-local/contracts/unverified')).body).toEqual({ contracts: [], next: null });
   });
 
   it('accepts an artifact that differs only in the metadata as a partial match', async () => {

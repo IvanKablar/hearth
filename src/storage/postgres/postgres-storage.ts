@@ -4,6 +4,7 @@ import type {
   BlockHeader,
   BlockRange,
   ChainCursor,
+  ContractPosition,
   CodeRange,
   EvmArtifact,
   EvmContractCreation,
@@ -15,6 +16,7 @@ import type {
   EvmTokenHolder,
   EvmTokenTransfer,
   EvmTransaction,
+  EvmUnverifiedContract,
   EvmVerifiedContract,
   LogFilter,
   LogPosition,
@@ -447,6 +449,11 @@ export class PostgresStorage implements Storage {
     return rows.map(toBlock);
   }
 
+  async firstBlock(chainId: string): Promise<bigint | null> {
+    const [row] = await this.sql<{ first: bigint | null }[]>`SELECT min(number) AS first FROM blocks WHERE chain_id = ${chainId}`;
+    return row?.first ?? null;
+  }
+
   async block(chainId: string, number: bigint): Promise<BlockHeader | null> {
     const [row] = await this.sql<BlockRow[]>`SELECT * FROM blocks WHERE chain_id = ${chainId} AND number = ${number}`;
     return row ? toBlock(row) : null;
@@ -555,6 +562,35 @@ export class PostgresStorage implements Storage {
     const [row] = await this.sql<CreationRow[]>`
       SELECT * FROM contract_creations WHERE chain_id = ${chainId} AND address = ${address}`;
     return row ? toCreation(row) : null;
+  }
+
+  async contractCreations(chainId: string, addresses: readonly string[]): Promise<EvmContractCreation[]> {
+    if (addresses.length === 0) return [];
+    const rows = await this.sql<CreationRow[]>`
+      SELECT * FROM contract_creations WHERE chain_id = ${chainId} AND address IN ${this.sql([...addresses])}`;
+    return rows.map(toCreation);
+  }
+
+  async unverifiedContracts(
+    chainId: string,
+    limit: number,
+    { events, before }: { events: boolean; before?: ContractPosition }
+  ): Promise<EvmUnverifiedContract[]> {
+    const emitters = events
+      ? this.sql`UNION ALL SELECT address, max(block_number), false FROM logs WHERE chain_id = ${chainId} GROUP BY address`
+      : this.sql``;
+    const after = before ? this.sql`HAVING (max(block_number), address) < (${before.lastBlock}, ${before.address})` : this.sql``;
+    const rows = await this.sql<{ address: string; last_block: bigint; created: boolean }[]>`
+      SELECT address, max(block_number) AS last_block, bool_or(created) AS created
+      FROM (
+        SELECT address, block_number, true AS created FROM contract_creations WHERE chain_id = ${chainId}
+        ${emitters}
+      ) AS seen
+      WHERE NOT EXISTS (SELECT 1 FROM verified_contracts v WHERE v.chain_id = ${chainId} AND v.address = seen.address)
+      GROUP BY address ${after}
+      ORDER BY last_block DESC, address DESC
+      LIMIT ${limit}`;
+    return rows.map((row) => ({ address: row.address, lastBlock: BigInt(row.last_block), created: row.created }));
   }
 
   private transfersBefore(before?: TransferPosition) {

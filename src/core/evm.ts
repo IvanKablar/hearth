@@ -73,6 +73,15 @@ export interface EvmContractCreation {
   readonly direct: boolean;
 }
 
+/** A contract seen in the stored blocks that is not verified, with the last stored block it was active in. */
+export interface EvmUnverifiedContract {
+  readonly address: string;
+  /** The last stored block in which it was created or emitted an event. */
+  readonly lastBlock: bigint;
+  /** Created in the stored blocks; otherwise only seen emitting events. */
+  readonly created: boolean;
+}
+
 export type TokenStandard = 'ERC-20' | 'ERC-721' | 'ERC-1155';
 
 /** A token movement read from a standard Transfer, TransferSingle or TransferBatch log. */
