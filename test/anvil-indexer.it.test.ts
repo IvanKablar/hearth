@@ -57,6 +57,10 @@ describe('Anvil (integration)', () => {
     // Init code that emits one log with topic 0x2a and deploys no code: PUSH1 2a PUSH1 0 PUSH1 0 LOG1 STOP.
     const transfer = (await rpc(port, 'eth_sendTransaction', [{ from: sender, to: receiver, value: '0x1' }])) as string;
     const creation = (await rpc(port, 'eth_sendTransaction', [{ from: sender, data: '0x602a60006000a100' }])) as string;
+    // Under load Anvil may answer with the hash before the block is mined; the tick must find both.
+    for (const hash of [transfer, creation]) {
+      for (let i = 0; i < 200 && !(await rpc(port, 'eth_getTransactionReceipt', [hash])); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
 
     const adapter = new AnvilAdapter('test', `http://127.0.0.1:${port}`);
     const storage = new MemoryStorage();
