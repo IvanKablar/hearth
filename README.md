@@ -65,7 +65,9 @@ The Postgres storage test runs when `HEARTH_TEST_DATABASE_URL` is set; point it 
 By default only this machine reaches Hearth and no login is needed. `HEARTH_HOST=0.0.0.0` lets other machines in. Hearth
 then starts only with a password: in `~/.hearth/password` (create it with mode 0600) or `HEARTH_PASSWORD`. The browser
 asks for it once (HTTP Basic Auth, any user name) and sends it along for page, API and live updates; a new password needs
-a restart. Changing the chain still takes the dev token on top.
+a restart. Changing the chain still takes the dev token on top. After ten wrong passwords within 15 minutes a client is
+turned away (429) until the 15 minutes are over. Behind a proxy on the same machine, e.g. nginx for HTTPS, the client is
+the address the proxy sends in `X-Forwarded-For`; Hearth believes that header only from loopback.
 
 `HEARTH_TLS_CERT` and `HEARTH_TLS_KEY` (PEM files; the certificate with its chain) switch the port to HTTPS. Without them
 password and token travel unencrypted, and the log says so. A renewed certificate needs a restart.

@@ -29,6 +29,7 @@ import { parseArtifact } from '../families/evm/verification.ts';
 import { EvmVerifier } from '../families/evm/verifier.ts';
 import { hostnameOf } from './access.ts';
 import type { LiveHub } from './live.ts';
+import { LOGIN_LIMIT, LOGIN_WINDOW_MS, LoginAttempts } from './login-attempts.ts';
 import { TimeTravel, tokenMatches } from './time-travel.ts';
 
 export interface AppDeps {
@@ -82,17 +83,31 @@ const CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 const READ_ONLY = 'Changes are off: this Hearth runs read-only';
 
+/** Addresses of this machine as a connection reports them. */
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+/**
+ * The address a request came from. Behind a proxy on this machine (e.g. nginx for HTTPS) the one the proxy names in
+ * `X-Forwarded-For`, its last entry; from anywhere else that header could be made up, so it counts only from loopback.
+ */
+function clientOf(c: Context): string {
+  let address = '';
+  try {
+    address = getConnInfo(c).remote.address ?? '';
+  } catch {
+    // Not served by Node, e.g. in tests.
+  }
+  const forwarded = c.req.header('x-forwarded-for')?.split(',').at(-1)?.trim();
+  if (forwarded && LOOPBACK.has(address)) return forwarded.replace(/[^0-9a-fA-F.:]/g, '?').slice(0, 45);
+  return address || 'an unknown address';
+}
+
 /**
  * Who sent a request, as far as Hearth can tell: the user name given at the login, which may be any name and so marks
  * a person without accounts, and the address the request came from. Never the password.
  */
 function senderOf(c: Context): string {
-  let address = 'an unknown address';
-  try {
-    address = getConnInfo(c).remote.address ?? address;
-  } catch {
-    // Not served by Node, e.g. in tests.
-  }
+  const address = clientOf(c);
   const auth = c.req.header('authorization');
   const user = auth?.startsWith('Basic ') ? Buffer.from(auth.slice(6), 'base64').toString('utf8').split(':')[0]! : '';
   // Control characters could fake further lines in the log.
@@ -239,7 +254,20 @@ export function createApp({
       await next();
     });
   }
-  if (password) app.use(basicAuth({ realm: 'Hearth', verifyUser: (_name, given) => tokenMatches(password, given) }));
+  if (password) {
+    // Guessing the password is slowed down per client: after too many failures it is turned away for a while.
+    const logins = new LoginAttempts();
+    app.use(async (c, next) => {
+      const client = clientOf(c);
+      const wait = logins.waitOf(client);
+      if (wait > 0) return c.text('Too many failed logins; try again later', 429, { 'Retry-After': String(wait) });
+      await next();
+      if (!c.req.header('authorization')) return;
+      if (c.res.status !== 401) logins.succeeded(client);
+      else if (logins.failed(client)) console.warn(`Login: ${LOGIN_LIMIT} failed attempts from ${client}; turned away for ${LOGIN_WINDOW_MS / 60_000} minutes`);
+    });
+    app.use(basicAuth({ realm: 'Hearth', verifyUser: (_name, given) => tokenMatches(password, given) }));
+  }
   // A web page may send plain text or forms to any address without asking; JSON from another page needs the
   // browser's permission, which Hearth never gives.
   app.use('/api/*', async (c, next) => {

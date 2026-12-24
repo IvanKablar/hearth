@@ -203,6 +203,28 @@ describe('API', () => {
     expect((await request('/api/chains/anvil-local/dev/mine', 'anyone:open sésame:1', { method: 'POST' })).status).not.toBe(200);
   });
 
+  it('turns a client away after too many wrong passwords; behind a local proxy by the address it forwards', async () => {
+    const app = createApp({ chains: [setup().adapter], storage: new MemoryStorage(), live: new LiveHub(), password: 'right' });
+    // As served by Node: the connection's address, here that of a proxy on this machine.
+    const from = (address: string) => ({ incoming: { socket: { remoteAddress: address, remotePort: 1, remoteFamily: 'IPv4' } } });
+    const login = (password: string, forwarded: string, address = '127.0.0.1') =>
+      app.request(
+        '/api/health',
+        { headers: { authorization: `Basic ${Buffer.from(`x:${password}`).toString('base64')}`, 'x-forwarded-for': forwarded } },
+        from(address)
+      );
+
+    for (let i = 0; i < 10; i++) expect((await login('wrong', '198.51.100.7')).status).toBe(401);
+    const away = await login('right', '198.51.100.7');
+    expect(away.status).toBe(429);
+    expect(Number(away.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect((await login('right', '198.51.100.8')).status).toBe(200);
+    // From elsewhere the header could be made up: the connection's own address counts.
+    for (let i = 0; i < 10; i++) await login('wrong', `203.0.113.${i}`, '192.0.2.1');
+    expect((await login('right', '203.0.113.99', '192.0.2.1')).status).toBe(429);
+    expect((await login('right', '203.0.113.99', '192.0.2.2')).status).toBe(200);
+  });
+
   it('serves the names for addresses, or none when nothing names them', async () => {
     const named = createApp({ chains: [setup().adapter], storage: new MemoryStorage(), live: new LiveHub(), labels: async () => ({ [ALICE]: 'Owner' }) });
 
