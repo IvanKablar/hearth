@@ -10,7 +10,7 @@ export default tseslint.config(
   {
     files: ['**/*.{ts,tsx}'],
     // Tests may wire several modules together; the boundaries apply to the production code.
-    ignores: ['**/*.test.ts', 'test/**'],
+    ignores: ['**/*.test.{ts,tsx}', 'test/**'],
     plugins: { 'import-x': importX },
     rules: {
       // Module boundaries of the modular monolith:
@@ -33,10 +33,10 @@ export default tseslint.config(
     }
   },
   // Rules that know the types, for the production code: e.g. a promise nobody waits for, or an assertion that changes nothing.
-  ...tseslint.configs.recommendedTypeChecked.map((config) => ({ ...config, files: ['src/**/*.ts', 'web/src/**/*.{ts,tsx}'], ignores: ['**/*.test.ts'] })),
+  ...tseslint.configs.recommendedTypeChecked.map((config) => ({ ...config, files: ['src/**/*.ts', 'web/src/**/*.{ts,tsx}'], ignores: ['**/*.test.{ts,tsx}'] })),
   {
     files: ['src/**/*.ts', 'web/src/**/*.{ts,tsx}'],
-    ignores: ['**/*.test.ts'],
+    ignores: ['**/*.test.{ts,tsx}'],
     languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
     rules: {
       // Storage and adapters fulfil async interfaces; not every implementation needs to wait for something.
