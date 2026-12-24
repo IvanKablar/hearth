@@ -12,12 +12,12 @@ import type {
   EvmTransaction
 } from '../core/index.ts';
 import { MemoryStorage } from '../storage/memory/memory-storage.ts';
-import { BATCH_SIZE, hasDiverged, Indexer, startOf, type IndexerOptions } from './indexer.ts';
+import { BATCH_SIZE, BATCH_TRANSACTIONS, hasDiverged, Indexer, startOf, type IndexerOptions } from './indexer.ts';
 
 /** A chain in memory: `mine` adds blocks, `restart` begins a new chain with other hashes. */
 class FakeChain implements ChainAdapter {
   readonly chain = { id: 'fake', family: 'evm' as const, name: 'Fake' };
-  readonly capabilities = { devControls: true, traces: false, blockTraces: false, opcodeTraces: false, chainEvents: false, finality: [], reorgs: false, resets: true };
+  capabilities = { devControls: true, traces: false, blockTraces: false, opcodeTraces: false, chainEvents: false, finality: [], reorgs: false, resets: true };
   private blocks: BlockData[] = [];
   private run = 0;
   /** How long reading a block takes. */
@@ -27,27 +27,25 @@ class FakeChain implements ChainAdapter {
     this.mine(blocks);
   }
 
-  /** Adds empty blocks, or one block with a transfer from 0xa to 0xb and one log when `withTransfer` is set. */
-  mine(count: number, withTransfer = false): void {
+  /** Adds blocks, each with `transfers` transfers from 0xa to 0xb that emit one log each; empty ones by default. */
+  mine(count: number, transfers = 0): void {
     for (let i = 0; i < count; i++) {
       const number = BigInt(this.blocks.length);
       const hash = `0x${this.run}-${number}`;
-      const transactions: EvmTransaction[] = withTransfer
-        ? [{
-            chainId: 'fake', hash: `0xt${hash}`, blockNumber: number, index: 0, from: '0xa', to: '0xb',
-            createdContract: null, value: 5n, nonce: 0, input: '0x', status: 'success', gasUsed: 21000n, gasPrice: 1n
-          }]
-        : [];
-      const logs: EvmLog[] = withTransfer
-        ? [{ chainId: 'fake', blockNumber: number, index: 0, transactionHash: `0xt${hash}`, address: '0xb', topics: ['0x1'], data: '0x' }]
-        : [];
+      const transactions: EvmTransaction[] = Array.from({ length: transfers }, (_, index) => ({
+        chainId: 'fake', hash: `0xt${hash}-${index}`, blockNumber: number, index, from: '0xa', to: '0xb',
+        createdContract: null, value: 5n, nonce: index, input: '0x', status: 'success' as const, gasUsed: 21000n, gasPrice: 1n
+      }));
+      const logs: EvmLog[] = transactions.map((tx) => ({
+        chainId: 'fake', blockNumber: number, index: tx.index, transactionHash: tx.hash, address: '0xb', topics: ['0x1'], data: '0x'
+      }));
       this.blocks.push({
         family: 'evm',
         header: {
           chainId: 'fake',
           number,
           hash,
-          parentHash: number === 0n ? '0x0' : `0x${this.run}-${number - 1n}`,
+          parentHash: this.blocks.at(-1)?.header.hash ?? '0x0',
           timestamp: 1700000000 + Number(number),
           transactionCount: transactions.length
         },
@@ -57,6 +55,13 @@ class FakeChain implements ChainAdapter {
         contractCreations: []
       });
     }
+  }
+
+  /** Replaces the blocks from `from` on with `count` others, as a reorg does. */
+  reorg(from: number, count: number): void {
+    this.run++;
+    this.blocks = this.blocks.slice(0, from);
+    this.mine(count);
   }
 
   restart(blocks: number): void {
@@ -157,7 +162,7 @@ describe('Indexer', () => {
 
   it('stores the transactions and logs of the blocks it reads', async () => {
     const { chain, storage, indexer } = setup(1);
-    chain.mine(1, true);
+    chain.mine(1, 1);
 
     await indexer.tick();
 
@@ -195,6 +200,35 @@ describe('Indexer', () => {
     expect(events.map((e) => e.type)).toEqual(['blocks', 'reset', 'blocks']);
     expect(await storage.cursor('fake')).toEqual({ number: 1n, hash: '0x1-1' });
     expect((await storage.latestBlocks('fake', 10)).map((b) => b.hash)).toEqual(['0x1-1', '0x1-0']);
+  });
+
+  it('follows a reorg back to the last block both chains share and reads on from there', async () => {
+    const { chain, storage, events, indexer } = setup(5);
+    chain.capabilities = { ...chain.capabilities, reorgs: true, resets: false };
+    await indexer.tick();
+
+    chain.reorg(3, 3);
+    await indexer.tick();
+
+    expect(events.map((e) => e.type)).toEqual(['blocks', 'reset', 'blocks']);
+    expect((await storage.latestBlocks('fake', 10)).map((b) => b.hash)).toEqual(['0x1-5', '0x1-4', '0x1-3', '0x0-2', '0x0-1', '0x0-0']);
+  });
+
+  it('stops on a reorg deeper than the stored blocks of a chain that does not restart', async () => {
+    const { chain, indexer } = setup(5, { firstBlock: 3n });
+    chain.capabilities = { ...chain.capabilities, reorgs: true, resets: false };
+    await indexer.tick();
+
+    chain.reorg(1, 6);
+    await expect(indexer.tick()).rejects.toThrow('diverged at block 4');
+  });
+
+  it('reads fewer blocks per batch on a busy chain', async () => {
+    const { chain, storage, indexer } = setup(1);
+    chain.mine(400, 50);
+
+    expect(await indexer.tick()).toBe(true);
+    expect((await storage.cursor('fake'))?.number).toBe(BigInt(BATCH_TRANSACTIONS / 50 - 1));
   });
 
   it('finds the first block by number or counted back from the head', () => {

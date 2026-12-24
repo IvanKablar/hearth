@@ -75,6 +75,13 @@ export class MemoryStorage implements Storage {
     this.verified.delete(chainId);
   }
 
+  async rewindTo(chainId: string, number: bigint): Promise<void> {
+    const gone = this.blocksOf(chainId).filter((block) => block.header.number > number);
+    const verified = this.verified.get(chainId);
+    for (const creation of gone.flatMap((block) => block.contractCreations)) verified?.delete(creation.address);
+    this.chains.set(chainId, this.blocksOf(chainId).filter((block) => block.header.number <= number));
+  }
+
   async latestBlocks(chainId: string, limit: number): Promise<BlockHeader[]> {
     return this.blocksOf(chainId).slice(-limit).reverse().map((block) => block.header);
   }

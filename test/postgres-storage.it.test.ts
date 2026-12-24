@@ -267,6 +267,31 @@ describe.skipIf(!url)('PostgresStorage tokens and verification (integration)', (
       await storage.clearChain(seenChain);
     }
   });
+  it('forgets the blocks above a block after a reorg, with what came with them', async () => {
+    const reorgChain = `${chainId}-reorg`;
+    const created = `0x${'f'.repeat(40)}`;
+    const at = (number: bigint): BlockData => ({
+      ...block(number),
+      header: { ...header(number), chainId: reorgChain },
+      contractCreations: number === 3n ? [{ chainId: reorgChain, address: created, blockNumber: 3n, transactionHash: '0xt3', creator: '0xa', direct: true }] : []
+    });
+    await storage.saveBlocks(reorgChain, [at(0n), at(1n), at(2n), at(3n)]);
+    const artifact = { id: `it-reorg-${Date.now()}`, name: 'R', sourcePath: 'src/R.sol', compiler: null, abi: [], runtimeCode: '0x03', maskedRanges: [], storageLayout: null };
+    await storage.saveArtifacts([artifact]);
+    await storage.saveVerifiedContract(reorgChain, created, artifact.id, 'full');
+    try {
+      await storage.rewindTo(reorgChain, 1n);
+
+      expect(await storage.cursor(reorgChain)).toEqual({ number: 1n, hash: '0x1' });
+      expect((await storage.latestBlocks(reorgChain, 10)).map((b) => b.number)).toEqual([1n, 0n]);
+      expect(await storage.transaction(reorgChain, '0xt2')).toBeNull();
+      expect(await storage.verifiedContract(reorgChain, created)).toBeNull();
+      expect(await storage.createdContracts(reorgChain)).toEqual([]);
+    } finally {
+      await storage.clearChain(reorgChain);
+    }
+  });
+
   it('keeps the artifacts when the schema version changes, and reads the rest anew', async () => {
     const artifact = { id: `it-keep-${Date.now()}`, name: 'K', sourcePath: 'src/K.sol', compiler: null, abi: [], runtimeCode: '0x02', maskedRanges: [], storageLayout: null };
     await storage.saveArtifacts([artifact]);

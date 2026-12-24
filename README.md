@@ -108,7 +108,8 @@ When others use the same node, e.g. a team's dev chain:
 ## What runs today
 
 The indexer reads every block of the Anvil chain into Postgres, up to 500 per tick: the block, its transactions and
-the logs of their receipts. It ticks once per second; while it catches up with a long chain it reads without a pause, unless
+the logs of their receipts. On a busy chain a tick reads fewer blocks, about 5000 transactions' worth, so the memory a
+tick needs stays bounded. It ticks once per second; while it catches up with a long chain it reads without a pause, unless
 `HEARTH_CATCH_UP_SHARE` is below 100. An
 empty block costs one RPC call (`eth_getBlockByNumber` with transactions), a block with transactions two more however
 many it has (`eth_getBlockReceipts` by block hash, `trace_block`); the calls of one tick travel together as a JSON-RPC
@@ -116,7 +117,8 @@ batch. Block, transactions, logs and cursor are written in
 one database transaction.
 
 When Anvil restarts, the stored cursor block no longer exists on the chain; the indexer clears the chain and
-reads it again from its first block (`HEARTH_FIRST_BLOCK`, genesis by default). The server sends `blocks`, `reset` and `verified` (contracts got their names) as
+reads it again from its first block (`HEARTH_FIRST_BLOCK`, genesis by default). On a chain with reorgs it goes back to
+the newest stored block the chain still has, at most 128 blocks deep, forgets what came after and reads on from there. The server sends `blocks`, `reset` and `verified` (contracts got their names) as
 server-sent events.
 
 The web app shows the newest blocks and transactions live, pages for a block, a transaction (with its logs)

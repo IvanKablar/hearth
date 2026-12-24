@@ -244,6 +244,11 @@ export interface Storage {
   saveBlocks(chainId: string, blocks: readonly BlockData[]): Promise<void>;
   /** Deletes everything stored for the chain, e.g. after the chain was reset. */
   clearChain(chainId: string): Promise<void>;
+  /**
+   * Forgets the stored blocks above `number` with all that came with them, e.g. after a reorg replaced them, and the
+   * verifications of contracts created there; the cursor moves back to block `number`, which must be stored.
+   */
+  rewindTo(chainId: string, number: bigint): Promise<void>;
   /** The newest blocks, newest first. */
   latestBlocks(chainId: string, limit: number): Promise<BlockHeader[]>;
   /** The number of the oldest stored block, or null before any block was stored. */

@@ -161,6 +161,22 @@ export class PostgresStorage implements Storage {
     });
   }
 
+  async rewindTo(chainId: string, number: bigint): Promise<void> {
+    await this.sql.begin(async (sql) => {
+      await sql`
+        DELETE FROM verified_contracts WHERE chain_id = ${chainId}
+          AND address IN (SELECT address FROM contract_creations WHERE chain_id = ${chainId} AND block_number > ${number})`;
+      await sql`DELETE FROM token_transfers WHERE chain_id = ${chainId} AND block_number > ${number}`;
+      await sql`DELETE FROM contract_creations WHERE chain_id = ${chainId} AND block_number > ${number}`;
+      await sql`DELETE FROM logs WHERE chain_id = ${chainId} AND block_number > ${number}`;
+      await sql`DELETE FROM transactions WHERE chain_id = ${chainId} AND block_number > ${number}`;
+      await sql`DELETE FROM blocks WHERE chain_id = ${chainId} AND number > ${number}`;
+      await sql`
+        UPDATE cursors SET number = ${number}, hash = (SELECT hash FROM blocks WHERE chain_id = ${chainId} AND number = ${number})
+        WHERE chain_id = ${chainId}`;
+    });
+  }
+
   async latestBlocks(chainId: string, limit: number): Promise<BlockHeader[]> {
     const rows = await this.sql<BlockRow[]>`
       SELECT * FROM blocks WHERE chain_id = ${chainId} ORDER BY number DESC LIMIT ${limit}`;

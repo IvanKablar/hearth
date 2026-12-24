@@ -3,6 +3,20 @@ import type { BlockData, BlockHeader, ChainAdapter, ChainCursor, ChainEvent, Sto
 /** Blocks read and stored per tick at most. */
 export const BATCH_SIZE = 500;
 
+/**
+ * Transactions read per tick, about: a tick holds every block of its batch in memory, with receipts and traces, so on a
+ * busy chain the batch gets smaller. It follows the transactions per block seen last, at first those of the head block.
+ */
+export const BATCH_TRANSACTIONS = 5000;
+
+/** Reorgs deeper than this are not followed; the indexer then stops with an error. */
+export const MAX_REORG_DEPTH = 128n;
+
+/** Blocks per batch for chains with this many transactions per block. */
+function batchFor(transactionsPerBlock: number): number {
+  return Math.max(1, Math.min(BATCH_SIZE, Math.floor(BATCH_TRANSACTIONS / Math.max(transactionsPerBlock, 1))));
+}
+
 /** Longest wait between two attempts while the chain cannot be read. */
 const MAX_RETRY_MS = 30000;
 
@@ -43,6 +57,8 @@ export class Indexer {
   private readonly firstBlock: bigint;
   private readonly catchUpShare: number;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** Blocks for the next batch; unknown until the first tick. */
+  private batch: number | null = null;
 
   constructor(adapter: ChainAdapter, storage: Storage, onEvent: (event: ChainEvent) => void, { firstBlock = 0n, catchUpShare = 100 }: IndexerOptions = {}) {
     if (!(catchUpShare > 0 && catchUpShare <= 100)) throw new Error(`The catch-up share is a percentage above 0, not ${catchUpShare}`);
@@ -60,17 +76,25 @@ export class Indexer {
     let cursor = await this.storage.cursor(chainId);
 
     if (cursor && hasDiverged(cursor, head, await this.adapter.block(cursor.number))) {
-      if (!this.adapter.capabilities.resets) {
-        throw new Error(`Chain ${chainId} diverged at block ${cursor.number}; reorgs are not handled yet`);
+      // A reorg replaced the newest blocks: back to the last block both still share, then read on from there.
+      const ancestor = this.adapter.capabilities.reorgs ? await this.commonAncestor(cursor.number) : null;
+      if (ancestor !== null) {
+        await this.storage.rewindTo(chainId, ancestor);
+        cursor = await this.storage.cursor(chainId);
+      } else if (this.adapter.capabilities.resets) {
+        await this.storage.clearChain(chainId);
+        cursor = null;
+      } else {
+        throw new Error(`Chain ${chainId} diverged at block ${cursor.number} and shares none of the last ${MAX_REORG_DEPTH} stored blocks`);
       }
-      await this.storage.clearChain(chainId);
+      // Pages show stored blocks that are gone: they load again.
       this.onEvent({ type: 'reset', chainId });
-      cursor = null;
     }
 
     const from = cursor ? cursor.number + 1n : startOf(this.firstBlock, head);
     if (from > head) return false;
-    const to = head - from >= BigInt(BATCH_SIZE) ? from + BigInt(BATCH_SIZE) - 1n : head;
+    this.batch ??= batchFor((await this.adapter.block(head))?.transactionCount ?? 0);
+    const to = head - from >= BigInt(this.batch) ? from + BigInt(this.batch) - 1n : head;
 
     // All blocks of the range at once; the adapter sends the calls together.
     const numbers: bigint[] = [];
@@ -88,7 +112,20 @@ export class Indexer {
 
     await this.storage.saveBlocks(chainId, blocks);
     this.onEvent({ type: 'blocks', chainId, blocks: blocks.map((block) => block.header) });
+    this.batch = batchFor(blocks.reduce((count, block) => count + block.transactions.length, 0) / blocks.length);
     return blocks.at(-1)!.header.number < head;
+  }
+
+  /** The newest stored block the chain still has, searched back from the cursor; null when none within the depth. */
+  private async commonAncestor(cursor: bigint): Promise<bigint | null> {
+    const chainId = this.adapter.chain.id;
+    const lowest = cursor > MAX_REORG_DEPTH ? cursor - MAX_REORG_DEPTH : 0n;
+    for (let number = cursor - 1n; number >= lowest; number--) {
+      const stored = await this.storage.block(chainId, number);
+      if (!stored) return null;
+      if ((await this.adapter.block(number))?.hash === stored.hash) return number;
+    }
+    return null;
   }
 
   /**
