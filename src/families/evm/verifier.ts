@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { BlockHeader, ChainAdapter, EvmArtifact, EvmSources, EvmVerifiedContract, Storage, StorageLayout } from '../../core/index.ts';
@@ -158,6 +159,9 @@ async function fingerprintOf(directory: string): Promise<string> {
   return entries.join('\n');
 }
 
+/** Unmatched code remembered at most; then the memory starts over. */
+const MAX_UNMATCHED = 10_000;
+
 /**
  * Verifies deployed contracts by comparing their code with compiled artifacts, the way a
  * Foundry or Hardhat project produces them. No compiler runs and no source leaves the machine.
@@ -165,6 +169,11 @@ async function fingerprintOf(directory: string): Promise<string> {
 export class EvmVerifier {
   private readonly adapter: ChainAdapter;
   private readonly storage: Storage;
+  /**
+   * Code that matched none of the stored artifacts, by hash, with how many there were. Artifacts are only ever added,
+   * so the same code is compared again only once more have come in, not on every view of its page.
+   */
+  private readonly unmatched = new Map<string, number>();
 
   constructor(adapter: ChainAdapter, storage: Storage) {
     this.adapter = adapter;
@@ -180,15 +189,24 @@ export class EvmVerifier {
     const chainId = this.adapter.chain.id;
     const code = await this.adapter.code(address);
     if (code === '0x') return null;
+    const candidates = artifacts ?? (await this.storage.artifacts());
+    const codeKey = artifacts ? null : createHash('sha256').update(code).digest('hex');
+    if (codeKey && this.unmatched.get(codeKey) === candidates.length) return null;
     let best: EvmVerifiedContract | null = null;
-    for (const artifact of artifacts ?? (await this.storage.artifacts())) {
+    for (const artifact of candidates) {
       const match = matchCode(code, artifact);
       if (match && (!best || (best.match === 'partial' && match === 'full'))) {
         best = { chainId, address, match, artifact };
       }
       if (best?.match === 'full') break;
     }
-    if (!best) return null;
+    if (!best) {
+      if (codeKey) {
+        if (this.unmatched.size >= MAX_UNMATCHED) this.unmatched.clear();
+        this.unmatched.set(codeKey, candidates.length);
+      }
+      return null;
+    }
     if (artifacts) {
       const stored = await this.storage.verifiedContract(chainId, address);
       if (stored && (stored.match === 'full' || best.match === 'partial')) return stored;

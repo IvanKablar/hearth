@@ -205,6 +205,17 @@ describe.skipIf(!url)('PostgresStorage tokens and verification (integration)', (
     expect(rest.map((t) => [t.logIndex, t.batchIndex])).toEqual([[5, 0], [2, 0], [1, 0]]);
   });
 
+  it('keeps the artifacts it read until more are saved', async () => {
+    const first = await storage.artifacts();
+    expect(await storage.artifacts()).toBe(first);
+
+    const artifact = { id: `it-copy-${Date.now()}`, name: 'C', sourcePath: 'src/C.sol', compiler: null, abi: [], runtimeCode: '0x01', maskedRanges: [], storageLayout: null };
+    await storage.saveArtifacts([artifact]);
+    const after = await storage.artifacts();
+    expect(after).not.toBe(first);
+    expect(after.some((a) => a.id === artifact.id)).toBe(true);
+  });
+
   it('keeps artifacts but forgets verifications when the chain is reset', async () => {
     const artifact = {
       id: `it-${Date.now()}`, name: 'Counter', sourcePath: 'src/Counter.sol', compiler: '0.8.24',

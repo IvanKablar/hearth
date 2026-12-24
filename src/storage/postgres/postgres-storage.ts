@@ -304,6 +304,11 @@ function toArtifact(row: ArtifactRow): EvmArtifact {
 /** Stores the indexed data in Postgres. */
 export class PostgresStorage implements Storage {
   private readonly sql: postgres.Sql<{ bigint: bigint }>;
+  /**
+   * All artifacts, kept once read: every verification attempt compares against all of them. Saving drops the copy.
+   * Assumes this Hearth is the only one writing artifacts into the database.
+   */
+  private artifactCopy: Promise<EvmArtifact[]> | null = null;
 
   constructor(url: string) {
     this.sql = postgres(url, { types: { bigint: postgres.BigInt }, onnotice: () => {} });
@@ -717,13 +722,25 @@ export class PostgresStorage implements Storage {
       masked_ranges: JSON.stringify(artifact.maskedRanges),
       storage_layout: artifact.storageLayout ? JSON.stringify(artifact.storageLayout) : null
     }));
-    for (let i = 0; i < rows.length; i += CHUNK) {
-      await this.sql`INSERT INTO artifacts ${this.sql(rows.slice(i, i + CHUNK))} ON CONFLICT (id) DO NOTHING`;
+    try {
+      for (let i = 0; i < rows.length; i += CHUNK) {
+        await this.sql`INSERT INTO artifacts ${this.sql(rows.slice(i, i + CHUNK))} ON CONFLICT (id) DO NOTHING`;
+      }
+    } finally {
+      this.artifactCopy = null;
     }
   }
 
+  /** The same array until artifacts are saved again; callers only read it. */
   async artifacts(): Promise<EvmArtifact[]> {
-    return (await this.sql<ArtifactRow[]>`SELECT * FROM artifacts ORDER BY source_path, name`).map(toArtifact);
+    this.artifactCopy ??= this.sql<ArtifactRow[]>`SELECT * FROM artifacts ORDER BY source_path, name`.then(
+      (rows) => rows.map(toArtifact),
+      (error: unknown) => {
+        this.artifactCopy = null;
+        throw error;
+      }
+    );
+    return this.artifactCopy;
   }
 
   async saveVerifiedContract(chainId: string, address: string, artifactId: string, match: VerificationMatch): Promise<void> {
