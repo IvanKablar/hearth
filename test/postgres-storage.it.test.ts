@@ -267,4 +267,15 @@ describe.skipIf(!url)('PostgresStorage tokens and verification (integration)', (
       await storage.clearChain(seenChain);
     }
   });
+  it('keeps the artifacts when the schema version changes, and reads the rest anew', async () => {
+    const artifact = { id: `it-keep-${Date.now()}`, name: 'K', sourcePath: 'src/K.sol', compiler: null, abi: [], runtimeCode: '0x02', maskedRanges: [], storageLayout: null };
+    await storage.saveArtifacts([artifact]);
+    // As if an older Hearth had made the tables.
+    const raw = (storage as unknown as { sql: (strings: TemplateStringsArray) => Promise<unknown> }).sql;
+    await raw`UPDATE hearth_schema SET version = 0`;
+    await storage.migrate();
+
+    expect((await storage.artifacts()).some((a) => a.id === artifact.id)).toBe(true);
+    expect(await storage.cursor(chainId)).toBeNull();
+  });
 });

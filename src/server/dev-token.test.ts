@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -25,6 +25,15 @@ describe('devTokenFrom', () => {
     const file = join(dir, 'dev-token');
     expect(await devTokenFrom(' from-env ', file)).toBe('from-env');
     await expect(stat(file)).rejects.toThrow();
+  });
+
+  it('says what to set when the token cannot be kept, e.g. on a read-only file system', async () => {
+    const locked = join(dir, 'locked');
+    await mkdir(locked, { mode: 0o500 });
+    await chmod(locked, 0o500);
+
+    await expect(devTokenFrom(undefined, join(locked, '.hearth', 'dev-token'))).rejects.toThrow('set HEARTH_DEV_TOKEN, or HEARTH_READ_ONLY=true');
+    await chmod(locked, 0o700);
   });
 
   it('refuses an empty file instead of running without protection', async () => {

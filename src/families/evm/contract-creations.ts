@@ -1,4 +1,5 @@
 import type { EvmContractCreation, EvmTransaction } from '../../core/index.ts';
+import { lower } from './hex.ts';
 
 /** One entry of `trace_block` (the trace API of Anvil, Reth, Erigon, Nethermind and Besu). */
 export interface BlockTrace {
@@ -12,7 +13,6 @@ export interface BlockTrace {
   blockHash?: string;
 }
 
-const lower = (hex: string) => hex.toLowerCase();
 
 /** Whether `path` lies inside the call at `prefix`, or is that call. */
 const within = (path: readonly number[], prefix: readonly number[]) =>

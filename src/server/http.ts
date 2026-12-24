@@ -25,6 +25,9 @@ export const MAX_MINED_BLOCKS = 20;
 /** See `AppDeps.traceGas`: about 250 000 steps for typical code, a million at most. */
 export const TRACE_GAS = 1_000_000n;
 
+/** Opcode traces waiting at most; they run one after the other. */
+export const MAX_WAITING_TRACES = 4;
+
 /** Methods that change something; Hearth takes them only as JSON and only from its own page. */
 export const CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 

@@ -17,7 +17,7 @@ import { stepsByFrame, type SourceLines } from '../families/evm/source-lines.ts'
 import { EvmVerifier } from '../families/evm/verifier.ts';
 import type { LiveHub } from './live.ts';
 import { TimeTravel, tokenMatches } from './time-travel.ts';
-import { ADDRESS, MAX_TIMESTAMP, READ_ONLY, TRACE_GAS, senderOf, callBody, reads, addressesIn, type WritingCall } from './http.ts';
+import { ADDRESS, MAX_TIMESTAMP, MAX_WAITING_TRACES, READ_ONLY, TRACE_GAS, senderOf, callBody, reads, addressesIn, type WritingCall } from './http.ts';
 
 export interface AppDeps {
   readonly chains: readonly ChainAdapter[];
@@ -60,11 +60,19 @@ export function createContext({
   const changed = (c: Context, change: string) => onChange(`${change}, by ${senderOf(c)}`);
 
   // Opcode traces one after the other: the node and Hearth hold every step in memory, so parallel ones would add up.
+  // At most a few wait; a further one gets no steps, so the answer only lacks the line a call stopped at.
   let tracing: Promise<unknown> = Promise.resolve();
-  const oneTraceAtATime = <T>(task: () => Promise<T>): Promise<T> => {
+  let waiting = 0;
+  const oneTraceAtATime = async <T>(task: () => Promise<T>): Promise<T | null> => {
+    if (waiting >= MAX_WAITING_TRACES) return null;
+    waiting++;
     const run = tracing.then(task, task);
     tracing = run.catch(() => undefined);
-    return run;
+    try {
+      return await run;
+    } finally {
+      waiting--;
+    }
   };
   /** Why a change is refused: Hearth is read-only, or the token is wrong or missing; null when it may go ahead. */
   const changeRefused = (c: Context) => {

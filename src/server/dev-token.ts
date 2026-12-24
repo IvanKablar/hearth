@@ -19,7 +19,11 @@ export async function devTokenFrom(configured: string | undefined, file: string)
     await writeFile(file, `${token}\n`, { mode: 0o600, flag: 'wx' });
     return token;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'EROFS' || code === 'EACCES' || code === 'ENOENT') {
+      throw new Error(`Cannot keep the dev token in ${file} (${code}): set HEARTH_DEV_TOKEN, or HEARTH_READ_ONLY=true`, { cause: error });
+    }
+    if (code !== 'EEXIST') throw error;
     const token = (await readFile(file, 'utf8')).trim();
     if (!token) throw new Error(`${file} is empty; delete it and Hearth creates a new token`, { cause: error });
     return token;

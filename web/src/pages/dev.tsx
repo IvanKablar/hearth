@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { parseEther } from 'viem';
-import { devToken, getJson, postDev, type Chain, type DevState } from '../api.ts';
+import { type Chain, type DevState, devToken, getJson, messageOf, postDev } from '../api.ts';
 import { BlockLink, time, unixOf } from '../format.tsx';
 import { clockNote } from '../time.ts';
 import { CheckIcon } from '../ui/icons.tsx';
@@ -20,8 +20,6 @@ const BACK = [
   { label: '−1 day', by: -DAY },
   { label: '−30 days', by: -30 * DAY }
 ];
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Time travel and other controls of a local dev chain. Changing needs the token Hearth was started with. */
 export function DevPage({ chain }: { chain: Chain }) {

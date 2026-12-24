@@ -342,6 +342,9 @@ export async function postJson<T>(path: string, body: string, headers: Record<st
   return answer as T;
 }
 
+/** The message of an error, whatever was thrown. */
+export const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 export type Loaded<T> = { state: 'loading' } | { state: 'error'; message: string } | { state: 'done'; data: T };
 
 /** Loads `path` and loads again whenever it changes. */
@@ -354,7 +357,7 @@ export function useJson<T>(path: string | null): Loaded<T> {
     getJson<T>(path)
       .then((data) => current && setLoaded({ state: 'done', data }))
       .catch((error: unknown) =>
-        current && setLoaded({ state: 'error', message: error instanceof Error ? error.message : String(error) })
+        current && setLoaded({ state: 'error', message: messageOf(error) })
       );
     return () => {
       current = false;

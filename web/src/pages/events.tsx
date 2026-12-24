@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState } from 'react';
-import { getJson, type Chain, type ChainEventPage } from '../api.ts';
+import { type Chain, type ChainEventPage, getJson, messageOf } from '../api.ts';
 import { AddressLink, BlockLink, EventDetails, LabelsContext, shortHash, time, TxLink } from '../format.tsx';
 import { keyOf, withNewest } from '../live-events.ts';
 import { listen } from '../live-stream.ts';
@@ -8,8 +8,6 @@ import { Loading } from '../ui/loading.tsx';
 import styles from './events.module.css';
 
 const PAGE = 50;
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The address of this page with a filter; empty parts are left out. */
 function filtered(contract: string, event: string): string {

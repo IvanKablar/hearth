@@ -102,7 +102,7 @@ When others use the same node, e.g. a team's dev chain:
 - **Database** with its own password (`HEARTH_DB_PASSWORD`, and the same in `HEARTH_DATABASE_URL`).
 - **Limits**: memory limits and log rotation for Hearth, Postgres and the node; every indexed block takes up room in
   the database, about a kilobyte for an empty one.
-- **Install** with `npm ci --omit=dev --ignore-scripts`; `npm audit` should find nothing.
+- **Install** with `npm ci --omit=dev --omit=optional --ignore-scripts` (TypeScript is only an optional peer of viem); `npm audit` should find nothing.
 - **Sources**: with `HEARTH_ARTIFACTS`, everybody who reaches Hearth reads the contracts' sources.
 
 ## What runs today

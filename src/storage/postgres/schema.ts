@@ -2,10 +2,14 @@
 
 /**
  * Raise when the tables change. The chain data is derived from the chain, so on a new
- * version the tables are dropped and the indexer reads the chain again. Artifacts are
- * dropped as well and come back from the artifact directories at the next start.
+ * version the tables are dropped and the indexer reads the chain again. Artifacts stay while
+ * their table has the same columns, so uploaded ones survive; otherwise they go as well, and
+ * those from the artifact directories come back at the next start.
  */
 export const SCHEMA_VERSION = 5;
+
+/** The columns of the artifacts table; one more or less, and the table is made anew. */
+export const ARTIFACT_COLUMNS = ['abi', 'compiler', 'id', 'masked_ranges', 'name', 'runtime_code', 'source_path', 'storage_layout'];
 
 export const SCHEMA = `
   CREATE TABLE blocks (
@@ -89,7 +93,7 @@ export const SCHEMA = `
   CREATE INDEX token_transfers_to ON token_transfers (chain_id, to_address, block_number DESC, log_index DESC, batch_index DESC);
 
   -- Compiled contracts (Foundry, Hardhat). ABI and ranges as JSON text.
-  CREATE TABLE artifacts (
+  CREATE TABLE IF NOT EXISTS artifacts (
     id            text PRIMARY KEY,
     name          text NOT NULL,
     source_path   text NOT NULL,

@@ -1,6 +1,6 @@
 import postgres from 'postgres';
 import type { BlockData, BlockHeader, BlockRange, ChainCursor, ContractPosition, EvmArtifact, EvmContractCreation, EvmEmittedEvent, EvmFunctionGas, EvmLog, EvmTimedLog, EvmTokenBalance, EvmTokenHolder, EvmTokenTransfer, EvmTransaction, EvmUnverifiedContract, EvmVerifiedContract, LogFilter, LogPosition, Storage, TokenStandard, TransactionPosition, TransferPosition, VerificationMatch } from '../../core/index.ts';
-import { SCHEMA, SCHEMA_VERSION } from './schema.ts';
+import { ARTIFACT_COLUMNS, SCHEMA, SCHEMA_VERSION } from './schema.ts';
 import { toArtifact, toBlock, toCreation, toLog, toTransaction, toTransfer, type ArtifactRow, type BlockRow, type CreationRow, type LogRow, type TransactionRow, type TransferRow } from './rows.ts';
 
 const ZERO = `0x${'0'.repeat(40)}`;
@@ -27,8 +27,14 @@ export class PostgresStorage implements Storage {
       await sql`CREATE TABLE IF NOT EXISTS hearth_schema (version int NOT NULL)`;
       const [row] = await sql<{ version: number }[]>`SELECT version FROM hearth_schema`;
       if (row?.version === SCHEMA_VERSION) return;
-      await sql`DROP TABLE IF EXISTS blocks, transactions, logs, contract_creations, token_transfers, verified_contracts, artifacts, cursors`;
+      const columns = await sql<{ name: string }[]>`
+        SELECT column_name AS name FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'artifacts' ORDER BY column_name`;
+      const keepArtifacts = columns.map((column) => column.name).join() === ARTIFACT_COLUMNS.join();
+      await sql`DROP TABLE IF EXISTS blocks, transactions, logs, contract_creations, token_transfers, verified_contracts, cursors`;
+      if (!keepArtifacts) await sql`DROP TABLE IF EXISTS artifacts`;
       await sql.unsafe(SCHEMA);
+      this.artifactCopy = null;
       await sql`DELETE FROM hearth_schema`;
       await sql`INSERT INTO hearth_schema (version) VALUES (${SCHEMA_VERSION})`;
     });

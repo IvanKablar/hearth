@@ -1,5 +1,5 @@
 import { Fragment, useContext, useEffect, useMemo, useState, type ChangeEvent } from 'react';
-import { devToken, getJson, postJson, type AddressDetails, type Chain, type Contract, type ContractFunctions, type ContractSources, type FunctionGas, type LogPage, type StorageVariable, type StorageView, type TokenBalances, type TransferPage, type Transaction } from '../api.ts';
+import { type AddressDetails, type Chain, type Contract, type ContractFunctions, type ContractSources, devToken, type FunctionGas, getJson, type LogPage, messageOf, postJson, type StorageVariable, type StorageView, type TokenBalances, type Transaction, type TransferPage } from '../api.ts';
 import { AsOf, ReadFunctions, WriteFunctions } from '../contract-functions.tsx';
 import { DateActionsContext, type DateActions } from '../date-value.tsx';
 import { inputValueOf } from '../dates.ts';
@@ -15,8 +15,6 @@ import { SectionNav } from '../ui/section-nav.tsx';
 import styles from './address.module.css';
 
 const PAGE = 25;
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Upload of a Foundry or Hardhat artifact; the server compares it with the deployed code. */
 function VerifyForm({ chain, address, onVerified }: { chain: Chain; address: string; onVerified: (c: Contract) => void }) {

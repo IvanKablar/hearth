@@ -1,11 +1,9 @@
 import { useEffect, useState } from 'react';
-import { getJson, useJson, type Chain, type CreatedAt, type ListedContract, type UnverifiedContract, type UnverifiedPage } from '../api.ts';
+import { type Chain, type CreatedAt, getJson, type ListedContract, messageOf, type UnverifiedContract, type UnverifiedPage, useJson } from '../api.ts';
 import { AddressLink, BlockLink, Verified } from '../format.tsx';
 import { Link } from '../router.tsx';
 import { time } from '../time.ts';
 import { Loading } from '../ui/loading.tsx';
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** How Hearth came to know a contract it did not verify. */
 const SEEN_AS: Record<UnverifiedContract['seenAs'], string> = {

@@ -16,6 +16,7 @@ import type {
 } from '../../core/index.ts';
 import { contractCreationsOf, type BlockTrace } from './contract-creations.ts';
 import { tokenTransfersOf } from './token-transfers.ts';
+import { lower } from './hex.ts';
 
 /** A call frame as `debug_traceTransaction` with the `callTracer` returns it. */
 interface RawFrame {
@@ -30,7 +31,6 @@ interface RawFrame {
   calls?: RawFrame[];
 }
 
-const lower = (hex: string) => hex.toLowerCase();
 
 const HEX = /^0x[0-9a-fA-F]*$/;
 
