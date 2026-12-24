@@ -3,6 +3,7 @@ import type { DevControls, DevTransaction } from '../core/index.ts';
 import { toFunctionSelector, type Abi, type AbiFunction } from 'viem';
 import { basicAuth } from 'hono/basic-auth';
 import { bodyLimit } from 'hono/body-limit';
+import { except } from 'hono/combine';
 import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { getConnInfo } from '@hono/node-server/conninfo';
@@ -112,7 +113,7 @@ function clientOf(c: Context): string {
 function senderOf(c: Context): string {
   const address = clientOf(c);
   const auth = c.req.header('authorization');
-  const user = auth?.startsWith('Basic ') ? Buffer.from(auth.slice(6), 'base64').toString('utf8').split(':')[0]! : '';
+  const user = auth?.startsWith('Basic ') ? Buffer.from(auth.slice(6), 'base64').toString('utf8').split(':')[0] : '';
   // Control characters could fake further lines in the log.
   const name = user.replace(/\p{C}/gu, '?').slice(0, 40);
   return name ? `${name} at ${address}` : address;
@@ -166,25 +167,25 @@ function limitOf(c: Context, fallback: number): number {
 /** `before=<block>-<index>`: where the previous page of transactions ended. */
 function transactionPosition(value: string | undefined): TransactionPosition | undefined {
   const match = value?.match(/^(\d+)-(\d+)$/);
-  return match ? { blockNumber: BigInt(match[1]!), index: Number(match[2]) } : undefined;
+  return match ? { blockNumber: BigInt(match[1]), index: Number(match[2]) } : undefined;
 }
 
 /** `before=<block>-<log>`: where the previous page of logs ended. */
 function logPosition(value: string | undefined): LogPosition | undefined {
   const match = value?.match(/^(\d+)-(\d+)$/);
-  return match ? { blockNumber: BigInt(match[1]!), index: Number(match[2]) } : undefined;
+  return match ? { blockNumber: BigInt(match[1]), index: Number(match[2]) } : undefined;
 }
 
 /** `before=<block>-<log>-<batch>`: where the previous page of token transfers ended. */
 function transferPosition(value: string | undefined): TransferPosition | undefined {
   const match = value?.match(/^(\d+)-(\d+)-(\d+)$/);
-  return match ? { blockNumber: BigInt(match[1]!), logIndex: Number(match[2]), batchIndex: Number(match[3]) } : undefined;
+  return match ? { blockNumber: BigInt(match[1]), logIndex: Number(match[2]), batchIndex: Number(match[3]) } : undefined;
 }
 
 /** `<block>-<address>` of the last contract of the previous page. */
 function contractPosition(value: string | undefined): ContractPosition | undefined {
   const match = value?.match(/^(\d+)-(0x[0-9a-f]{40})$/);
-  return match ? { lastBlock: BigInt(match[1]!), address: match[2]! } : undefined;
+  return match ? { lastBlock: BigInt(match[1]), address: match[2] } : undefined;
 }
 
 /**
@@ -275,7 +276,7 @@ export function createApp({
   // browser's permission, which Hearth never gives.
   // Bodies stay small; an artifact upload has its own, larger limit.
   const smallBodies = bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: 'The request is larger than 1 MB' }, 413) });
-  app.use('/api/*', (c, next) => (c.req.path.endsWith('/verification') ? next() : smallBodies(c, next)));
+  app.use('/api/*', except('/api/chains/:id/contracts/:address/verification', smallBodies));
   // An error no route expected: logged, and answered as JSON on the API, where the page reads JSON.
   app.onError((error, c) => {
     if (error instanceof HTTPException) return error.getResponse();
@@ -345,7 +346,7 @@ export function createApp({
       try {
         return await handler(c, chain.dev, travel);
       } catch (error) {
-        return c.json({ error: error instanceof Error ? error.message.split('\n')[0]! : String(error) }, 502);
+        return c.json({ error: error instanceof Error ? error.message.split('\n')[0] : String(error) }, 502);
       }
     };
   const wholeNumber = (value: unknown) => (typeof value === 'number' || typeof value === 'string') && /^-?\d+$/.test(String(value)) ? Number(value) : null;

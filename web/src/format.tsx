@@ -104,7 +104,7 @@ export function Value({ value, name = '', type = '' }: { value: unknown; name?: 
 export function Arguments({ decoded }: { decoded: Decoded }) {
   if (decoded.args.length === 0) return <span className="muted">no arguments</span>;
   // An output without a name gets one from the server (out0, out1, …), which says nothing while there is only one.
-  const only = decoded.args.length === 1 && /^out\d+$/.test(decoded.args[0]!.name);
+  const only = decoded.args.length === 1 && /^out\d+$/.test(decoded.args[0].name);
   return (
     <table className="args">
       <tbody>

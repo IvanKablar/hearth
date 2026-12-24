@@ -84,7 +84,7 @@ export class Indexer {
     }
     if (blocks.length === 0) return false;
     // The chain changed between the check above and reading the range: the next tick sorts it out.
-    if (cursor && blocks[0]!.header.parentHash !== cursor.hash) return false;
+    if (cursor && blocks[0].header.parentHash !== cursor.hash) return false;
 
     await this.storage.saveBlocks(chainId, blocks);
     this.onEvent({ type: 'blocks', chainId, blocks: blocks.map((block) => block.header) });
@@ -118,9 +118,9 @@ export class Indexer {
         delay = Math.min(delay * 2, MAX_RETRY_MS);
       }
       const pause = ((Date.now() - started) * (100 - this.catchUpShare)) / this.catchUpShare;
-      if (this.timer !== null) this.timer = setTimeout(loop, behind ? pause : delay);
+      if (this.timer !== null) this.timer = setTimeout(() => void loop(), behind ? pause : delay);
     };
-    this.timer = setTimeout(loop, 0);
+    this.timer = setTimeout(() => void loop(), 0);
   }
 
   stop(): void {

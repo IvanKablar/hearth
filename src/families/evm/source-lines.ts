@@ -39,7 +39,7 @@ const widthOf = (op: number) => 1 + (op >= 0x60 && op <= 0x7f ? op - 0x5f : 0);
 export function instructionsOf(code: string): Map<number, number> {
   const bytes = bytesOf(code);
   const indexes = new Map<number, number>();
-  for (let pc = 0, index = 0; pc < bytes.length; pc += widthOf(bytes[pc]!), index++) indexes.set(pc, index);
+  for (let pc = 0, index = 0; pc < bytes.length; pc += widthOf(bytes[pc]), index++) indexes.set(pc, index);
   return indexes;
 }
 
@@ -50,14 +50,14 @@ export function instructionsOf(code: string): Map<number, number> {
 export function dispatchTargets(code: string): Map<string, number> {
   const bytes = bytesOf(code);
   const steps: { op: number; data: string }[] = [];
-  for (let pc = 0; pc < bytes.length; pc += widthOf(bytes[pc]!)) {
-    const op = bytes[pc]!;
+  for (let pc = 0; pc < bytes.length; pc += widthOf(bytes[pc])) {
+    const op = bytes[pc];
     const data = Array.from(bytes.subarray(pc + 1, pc + widthOf(op)), (byte) => byte.toString(16).padStart(2, '0')).join('');
     steps.push({ op, data });
   }
   const targets = new Map<string, number>();
   for (let i = 0; i + 3 < steps.length; i++) {
-    const [push, eq, target, jump] = [steps[i]!, steps[i + 1]!, steps[i + 2]!, steps[i + 3]!];
+    const [push, eq, target, jump] = [steps[i], steps[i + 1], steps[i + 2], steps[i + 3]];
     if (push.op !== 0x63 || eq.op !== 0x14 || target.op < 0x60 || target.op > 0x7f || jump.op !== 0x57) continue;
     const selector = `0x${push.data}`;
     if (!targets.has(selector)) targets.set(selector, parseInt(target.data, 16));
@@ -79,7 +79,7 @@ class LineIndex {
     let [low, high] = [0, this.starts.length - 1];
     while (low < high) {
       const middle = Math.ceil((low + high) / 2);
-      if (this.starts[middle]! <= offset) low = middle;
+      if (this.starts[middle] <= offset) low = middle;
       else high = middle - 1;
     }
     return low + 1;
@@ -134,7 +134,7 @@ export class SourceLines {
   /** The line a failed run of this code stopped at: its last step that came from a file at hand. */
   lastLineOf(steps: readonly EvmStep[]): EvmSourceLine | null {
     for (let i = steps.length - 1; i >= 0; i--) {
-      const line = this.at(steps[i]!.pc);
+      const line = this.at(steps[i].pc);
       if (line) return line;
     }
     return null;
@@ -186,7 +186,7 @@ export function stepsByFrame(trace: EvmCallFrame, steps: readonly EvmStep[]): Ma
       const child = stepFrame.children[next];
       if (child?.calledAt !== index) return;
       next++;
-      match(frame.calls[i]!, child);
+      match(frame.calls[i], child);
     });
   };
   if (steps.length > 0) match(trace, stepTree(steps));

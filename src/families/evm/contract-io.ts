@@ -57,7 +57,7 @@ function parse(parameter: AbiParameter, raw: unknown, label: string): unknown {
     const items = structured(raw);
     if (!Array.isArray(items)) throw fail(`expected a list for ${typeOf(parameter)}`);
     if (array[2] && items.length !== Number(array[2])) throw fail(`expected ${array[2]} items, got ${items.length}`);
-    const item = { ...parameter, type: array[1]! } as AbiParameter;
+    const item = { ...parameter, type: array[1] };
     return items.map((value, i) => parse(item, value, `${label}[${i}]`));
   }
   if (type === 'tuple') {
@@ -113,7 +113,7 @@ export function encodeCall(abi: readonly unknown[], signature: string, args: rea
   } catch (error) {
     // viem's first line names the value that does not fit, e.g. a number too large for uint8.
     const message = error instanceof Error ? ((error as { shortMessage?: string }).shortMessage ?? error.message) : String(error);
-    throw new ArgumentError(message.split('\n')[0]!);
+    throw new ArgumentError(message.split('\n')[0]);
   }
 }
 

@@ -16,7 +16,7 @@ export const barOf = (transactions: number, most: number): number => (transactio
 export function blockTime(blocks: readonly Block[]): number | null {
   const [newest, oldest] = [blocks[0], blocks.at(-1)];
   if (!newest || !oldest || newest === oldest) return null;
-  const steps = blocks.slice(1).map((block, i) => blocks[i]!.timestamp - block.timestamp);
+  const steps = blocks.slice(1).map((block, i) => blocks[i].timestamp - block.timestamp);
   const average = (newest.timestamp - oldest.timestamp) / steps.length;
   return steps.every((step) => step >= 0 && step <= 10 * Math.max(average, 1)) ? average : null;
 }

@@ -56,7 +56,7 @@ function nodeMessage(error: unknown): string {
     if (typeof details === 'string' && details) return details;
     current = (current as { cause?: unknown }).cause;
   }
-  return error instanceof Error ? error.message.split('\n')[0]! : String(error);
+  return error instanceof Error ? error.message.split('\n')[0] : String(error);
 }
 
 const quantity = (value: bigint) => `0x${value.toString(16)}`;

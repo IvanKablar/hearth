@@ -15,7 +15,7 @@ interface Folder {
 function compact(folder: Folder): Folder {
   let shown = folder;
   while (shown.path && shown.files.length === 0 && shown.folders.length === 1) {
-    const only = shown.folders[0]!;
+    const only = shown.folders[0];
     shown = { ...only, name: `${shown.name}/${only.name}` };
   }
   return { ...shown, folders: shown.folders.map(compact) };

@@ -41,7 +41,7 @@ export function tokenTransfersOf(logs: readonly EvmLog[]): EvmTokenTransfer[] {
         if (ids.length !== values.length) continue;
         ids.forEach((id, i) => {
           transfers.push({
-            ...base, batchIndex: i, standard: 'ERC-1155', from: topicAddress(b), to: topicAddress(c), value: values[i]!, tokenId: id
+            ...base, batchIndex: i, standard: 'ERC-1155', from: topicAddress(b), to: topicAddress(c), value: values[i], tokenId: id
           });
         });
       }

@@ -33,7 +33,7 @@ const transferKey = (t: { blockNumber: bigint; logIndex: number; batchIndex: num
 /** Whether transfer `a` comes before position `b` in the chain. */
 function transferBefore(a: EvmTokenTransfer, b: TransferPosition): boolean {
   const [x, y] = [transferKey(a), transferKey(b)];
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i]! < y[i]!;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i];
   return false;
 }
 
@@ -294,7 +294,7 @@ export class MemoryStorage implements Storage {
   }
 
   async saveVerifiedContract(chainId: string, address: string, artifactId: string, match: VerificationMatch): Promise<void> {
-    const chain = this.verified.get(chainId) ?? new Map();
+    const chain = this.verified.get(chainId) ?? new Map<string, { artifactId: string; match: VerificationMatch }>();
     chain.set(address, { artifactId, match });
     this.verified.set(chainId, chain);
   }

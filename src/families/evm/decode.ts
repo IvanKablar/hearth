@@ -73,7 +73,7 @@ export function decodeCall(input: string, abi: readonly unknown[]): Decoded | nu
   if (input.length < 10) return null;
   try {
     const { functionName, args } = decodeFunctionData({ abi: abi as Abi, data: input as `0x${string}` });
-    const item = getAbiItem({ abi: abi as Abi, name: functionName, args: args as unknown[] });
+    const item = getAbiItem({ abi: abi as Abi, name: functionName, args: args });
     if (!item || item.type !== 'function') return null;
     return { name: functionName, signature: signatureOf(item.name, item.inputs), args: named(item.inputs, args ?? []) };
   } catch {
@@ -85,7 +85,7 @@ function tryEvent(abi: Abi, topics: readonly string[], data: string): Decoded | 
   try {
     const event = decodeEventLog({ abi, topics: topics as [`0x${string}`], data: data as `0x${string}`, strict: true });
     // By selector, so an overloaded event resolves to the variant that was emitted.
-    const item = getAbiItem({ abi, name: topics[0]! });
+    const item = getAbiItem({ abi, name: topics[0] });
     if (!item || item.type !== 'event') return null;
     const args = event.args as unknown;
     const values = Array.isArray(args) ? args : item.inputs.map((input) => (args as Record<string, unknown>)[input.name ?? '']);

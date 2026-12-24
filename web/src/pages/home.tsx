@@ -97,7 +97,7 @@ export function HomePage({ chain }: { chain: Chain }) {
                         <BlockLink number={block.number} />
                       </td>
                       <td className="num" title={time(block.timestamp)}>
-                        {shortTime(block.timestamp, blocks[0]!.timestamp)}
+                        {shortTime(block.timestamp, blocks[0].timestamp)}
                       </td>
                       <td className={block.transactionCount === 0 ? 'right num muted' : 'right num'}>{block.transactionCount}</td>
                     </tr>

@@ -1,0 +1,46 @@
+# Lint, type checks and all tests, the integration tests against Postgres and Anvil included.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: hearth
+          POSTGRES_PASSWORD: hearth
+          POSTGRES_DB: hearth_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U hearth"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      HEARTH_TEST_DATABASE_URL: postgres://hearth:hearth@127.0.0.1:5432/hearth_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          cache: npm
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm run typecheck
+      # The test contracts once with the network, so the tests' offline build finds the compiler.
+      - run: forge build --root test/fixtures/contracts
+        env:
+          FOUNDRY_OFFLINE: 'false'
+      - run: npm test
+      - run: npm run build:web

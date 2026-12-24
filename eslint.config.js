@@ -31,5 +31,16 @@ export default tseslint.config(
       ],
       'import-x/no-cycle': 'error'
     }
+  },
+  // Rules that know the types, for the production code: e.g. a promise nobody waits for, or an assertion that changes nothing.
+  ...tseslint.configs.recommendedTypeChecked.map((config) => ({ ...config, files: ['src/**/*.ts', 'web/src/**/*.{ts,tsx}'], ignores: ['**/*.test.ts'] })),
+  {
+    files: ['src/**/*.ts', 'web/src/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.ts'],
+    languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
+    rules: {
+      // Storage and adapters fulfil async interfaces; not every implementation needs to wait for something.
+      '@typescript-eslint/require-await': 'off'
+    }
   }
 );

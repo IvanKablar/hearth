@@ -30,7 +30,7 @@ export function parseLabels(text: string, fileName: string): Map<string, string>
   }
   for (const line of text.split(/\r?\n/)) {
     const match = line.trim().match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*["']?(0x[0-9a-fA-F]{40})["']?\s*$/);
-    if (match) add(match[2]!, nameOfKey(match[1]!));
+    if (match) add(match[2], nameOfKey(match[1]));
   }
   return names;
 }
