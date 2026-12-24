@@ -13,7 +13,8 @@ FROM node:24.24.0-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+# Only what the server runs: React is bundled into web/dist; TypeScript is a dev tool and only an optional peer of viem.
+RUN npm ci --omit=dev --omit=optional --ignore-scripts && npm cache clean --force
 COPY src ./src
 COPY --from=build /app/web/dist ./web/dist
 USER node
