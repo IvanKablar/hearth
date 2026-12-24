@@ -309,11 +309,21 @@ export interface AddressDetails {
   next: string | null;
 }
 
+/**
+ * The JSON body of an answer. Errors that are no JSON, e.g. from a proxy or the host check, are told by status and
+ * the start of their text instead of failing to parse.
+ */
+async function bodyOf(response: Response): Promise<Record<string, unknown>> {
+  if (/^application\/json\b/i.test(response.headers.get('content-type') ?? '')) return (await response.json()) as Record<string, unknown>;
+  const text = (await response.text()).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  throw new Error([`${response.status} ${response.statusText}`.trim(), text].filter(Boolean).join(': '));
+}
+
 export async function getJson<T>(path: string): Promise<T> {
   const response = await fetch(path);
-  const body = (await response.json()) as T & { error?: string };
-  if (!response.ok) throw new Error(body.error ?? `${response.status} ${response.statusText}`);
-  return body;
+  const body = await bodyOf(response);
+  if (!response.ok) throw new Error(typeof body['error'] === 'string' ? body['error'] : `${response.status} ${response.statusText}`);
+  return body as T;
 }
 
 /** An API error with the rest of its body, e.g. a decoded revert. */
@@ -327,9 +337,9 @@ export class ApiError extends Error {
 
 export async function postJson<T>(path: string, body: string, headers: Record<string, string> = {}): Promise<T> {
   const response = await fetch(path, { method: 'POST', body, headers: { 'content-type': 'application/json', ...headers } });
-  const answer = (await response.json()) as T & { error?: string };
-  if (!response.ok) throw new ApiError(answer.error ?? `${response.status} ${response.statusText}`, answer as Record<string, unknown>);
-  return answer;
+  const answer = await bodyOf(response);
+  if (!response.ok) throw new ApiError(typeof answer['error'] === 'string' ? answer['error'] : `${response.status} ${response.statusText}`, answer);
+  return answer as T;
 }
 
 export type Loaded<T> = { state: 'loading' } | { state: 'error'; message: string } | { state: 'done'; data: T };

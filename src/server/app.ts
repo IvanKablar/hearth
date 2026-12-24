@@ -3,6 +3,7 @@ import type { DevControls, DevTransaction } from '../core/index.ts';
 import { toFunctionSelector, type Abi, type AbiFunction } from 'viem';
 import { basicAuth } from 'hono/basic-auth';
 import { bodyLimit } from 'hono/body-limit';
+import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { streamSSE } from 'hono/streaming';
@@ -71,6 +72,8 @@ const MAX_CALL_BYTES = 256 * 1024;
 
 /** Artifacts are a few hundred kilobytes; ten megabytes leave room for large contracts. */
 const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
+/** Every other request body: calls, test runs, dev controls. */
+const MAX_BODY_BYTES = 1024 * 1024;
 
 /** Blocks mined per request. Anvil keeps the state of recent blocks in memory; thousands at once can exhaust it. */
 const MAX_MINED_BLOCKS = 20;
@@ -270,6 +273,15 @@ export function createApp({
   }
   // A web page may send plain text or forms to any address without asking; JSON from another page needs the
   // browser's permission, which Hearth never gives.
+  // Bodies stay small; an artifact upload has its own, larger limit.
+  const smallBodies = bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: 'The request is larger than 1 MB' }, 413) });
+  app.use('/api/*', (c, next) => (c.req.path.endsWith('/verification') ? next() : smallBodies(c, next)));
+  // An error no route expected: logged, and answered as JSON on the API, where the page reads JSON.
+  app.onError((error, c) => {
+    if (error instanceof HTTPException) return error.getResponse();
+    console.error(`${c.req.method} ${c.req.path}: ${error.message.split('\n')[0]}`);
+    return c.req.path.startsWith('/api/') ? c.json({ error: 'Internal error; the server log has the details' }, 500) : c.text('Internal error', 500);
+  });
   app.use('/api/*', async (c, next) => {
     if (!CHANGING.has(c.req.method)) return next();
     if (!/^application\/json\b/i.test(c.req.header('content-type') ?? '')) return c.json({ error: 'Send JSON (content-type application/json)' }, 415);
@@ -288,6 +300,22 @@ export function createApp({
   };
 
   const verifiers = new Map(chains.map((chain) => [chain.chain.id, new EvmVerifier(chain, storage)]));
+  /**
+   * The verified contract at the address, or null. A failure, e.g. the node or the database out of reach, also gives
+   * null, so pages still show what they can; it is logged, at most once a minute, so it is not taken for "not verified".
+   */
+  let verifyFailedAt = 0;
+  const verifiedAt = async (chainId: string, address: string): Promise<EvmVerifiedContract | null> => {
+    try {
+      return await verifiers.get(chainId)!.verified(address);
+    } catch (error) {
+      if (Date.now() - verifyFailedAt >= 60_000) {
+        verifyFailedAt = Date.now();
+        console.error(`Verification of ${address} failed: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
+      }
+      return null;
+    }
+  };
   const chainOf = (c: Context) => chains.find((adapter) => adapter.chain.id === c.req.param('id'));
   const unknownChain = (c: Context) => c.json({ error: `Unknown chain ${c.req.param('id')}` }, 404);
   const notFound = (c: Context, what: string) => c.json({ error: `${what} not found` }, 404);
@@ -354,11 +382,10 @@ export function createApp({
    * gets the line it stopped at.
    */
   const describedTrace = async (chain: ChainAdapter, trace: EvmCallFrame, steps: readonly EvmStep[] | null = null): Promise<unknown> => {
-    const verifier = verifiers.get(chain.chain.id)!;
     const contracts = new Map<string, EvmVerifiedContract>();
     const lines = new Map<string, SourceLines>();
     for (const address of new Set(addressesIn(trace))) {
-      const contract = await verifier.verified(address).catch(() => null);
+      const contract = await verifiedAt(chain.chain.id, address);
       if (!contract) continue;
       contracts.set(address, contract);
       const found = await linesOf(contract);
@@ -447,10 +474,9 @@ export function createApp({
     const transaction = HASH.test(hash) ? await storage.transaction(id, hash) : null;
     if (!transaction) return notFound(c, `Transaction ${hash}`);
 
-    const verifier = verifiers.get(id)!;
     const target = transaction.to ?? transaction.createdContract;
     // A receiver that was not verified yet gets a try against the known artifacts.
-    const contract = target ? await verifier.verified(target).catch(() => null) : null;
+    const contract = target ? await verifiedAt(id, target) : null;
     const logs = await storage.transactionLogs(id, hash);
     const abis = await abisOf(id, logs.map((log) => log.address));
     const tokenTransfers = await storage.transactionTokenTransfers(id, hash);
@@ -492,7 +518,7 @@ export function createApp({
     const next = transactions.length === limit && last ? `${last.blockNumber}-${last.index}` : null;
     // Without the node the stored transactions are still worth showing.
     const account = await chain.account(address).catch(() => null);
-    const contract = account?.isContract ? await verifiers.get(id)!.verified(address).catch(() => null) : null;
+    const contract = account?.isContract ? await verifiedAt(id, address) : null;
     return c.json(
       plain({
         address,
@@ -595,7 +621,7 @@ export function createApp({
         address,
         standard,
         info: await chain.tokenInfo(address).catch(() => null),
-        contract: contractSummary(await verifiers.get(id)!.verified(address).catch(() => null)),
+        contract: contractSummary(await verifiedAt(id, address)),
         holders: await storage.tokenHolders(id, address, limitOf(c, 50)),
         holderCount: await storage.tokenHolderCount(id, address)
       })
@@ -620,7 +646,7 @@ export function createApp({
     if (!chain) return unknownChain(c);
     const address = c.req.param('address').toLowerCase();
     if (!ADDRESS.test(address)) return notAnAddress(c, address);
-    const contract = await verifiers.get(chain.chain.id)!.verified(address).catch(() => null);
+    const contract = await verifiedAt(chain.chain.id, address);
     if (!contract) return notFound(c, `Verified contract ${address}`);
     const { abi } = contract.artifact;
     const lines = await linesOf(contract);
@@ -660,7 +686,7 @@ export function createApp({
       if (!body) return c.json({ error: 'Expected JSON with signature and args' }, 400);
       const { timestamp, refused } = await timeOf(c, chain, raw);
       if (refused) return refused;
-      const contract = await verifiers.get(chain.chain.id)!.verified(address).catch(() => null);
+      const contract = await verifiedAt(chain.chain.id, address);
       if (!contract) return notFound(c, `Verified contract ${address}`);
       const { abi } = contract.artifact;
       const fn = findFunction(abi, body.signature);
@@ -691,7 +717,7 @@ export function createApp({
     if (!chain) return unknownChain(c);
     const address = c.req.param('address').toLowerCase();
     if (!ADDRESS.test(address)) return notAnAddress(c, address);
-    const contract = await verifiers.get(chain.chain.id)!.verified(address).catch(() => null);
+    const contract = await verifiedAt(chain.chain.id, address);
     if (!contract) return notFound(c, `Verified contract ${address}`);
     const layout = contract.artifact.storageLayout;
     if (!layout) return c.json({ layout: false, variables: [] });
@@ -704,7 +730,7 @@ export function createApp({
     if (!chain) return unknownChain(c);
     const address = c.req.param('address').toLowerCase();
     if (!ADDRESS.test(address)) return notAnAddress(c, address);
-    const contract = await verifiers.get(chain.chain.id)!.verified(address).catch(() => null);
+    const contract = await verifiedAt(chain.chain.id, address);
     if (!contract) return notFound(c, `Verified contract ${address}`);
     const found = sources ? await sources(contract.artifact.id).catch(() => null) : null;
     if (!found) {
@@ -848,7 +874,7 @@ export function createApp({
     if (!body) return { refused: c.json({ error: 'Expected JSON with signature and args' }, 400) };
     if (typeof from !== 'string' || !ADDRESS.test(from.toLowerCase())) return { refused: c.json({ error: 'Expected `from`, the sending address' }, 400) };
     if (value !== undefined && (typeof value !== 'string' || !/^\d+$/.test(value))) return { refused: c.json({ error: 'Expected `value` in wei as a decimal string' }, 400) };
-    const contract = await verifiers.get(chain.chain.id)!.verified(address).catch(() => null);
+    const contract = await verifiedAt(chain.chain.id, address);
     if (!contract) return { refused: notFound(c, `Verified contract ${address}`) };
     const { abi } = contract.artifact;
     const fn = findFunction(abi, body.signature);

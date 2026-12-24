@@ -1,5 +1,5 @@
 import { decodeFunctionData, encodeAbiParameters, encodeErrorResult, encodeEventTopics, encodeFunctionData, parseAbi } from 'viem';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type {
   BlockData,
   BlockHeader,
@@ -357,6 +357,44 @@ describe('API', () => {
     expect(await search(hashOf(1n, 'b'))).toEqual({ kind: 'block', id: hashOf(1n, 'b') });
     expect(await search(ALICE)).toEqual({ kind: 'address', id: ALICE });
     expect((await get('/api/chains/anvil-local/search?q=nothing')).status).toBe(404);
+  });
+});
+
+describe('API errors', () => {
+  it('answers an unexpected error with JSON on the API and logs it', async () => {
+    const { app } = setup();
+    app.get('/api/boom', () => {
+      throw new Error('boom\nwith details');
+    });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await app.request('/api/boom');
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Internal error; the server log has the details' });
+    expect(log).toHaveBeenCalledWith('GET /api/boom: boom');
+    log.mockRestore();
+  });
+
+  it('refuses request bodies above 1 MB', async () => {
+    const { post } = setup();
+
+    const big = JSON.stringify({ signature: 'name()', args: ['x'.repeat(1024 * 1024)] });
+    expect((await post(`/api/chains/anvil-local/addresses/${TOKEN}/read`, big)).status).toBe(413);
+  });
+
+  it('logs a failed verification once a minute at most, and shows the contract unverified', async () => {
+    const { adapter } = setup();
+    const down = { ...adapter, code: async () => Promise.reject(new Error('node down')) };
+    const app = createApp({ chains: [down], storage: new MemoryStorage(), live: new LiveHub() });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    for (let i = 0; i < 3; i++) {
+      const body = (await (await app.request(`/api/chains/anvil-local/addresses/${TOKEN}`)).json()) as Record<string, unknown>;
+      expect(body['contract']).toBeNull();
+    }
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0]![0]).toContain('node down');
+    log.mockRestore();
   });
 });
 

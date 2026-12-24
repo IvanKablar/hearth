@@ -80,7 +80,8 @@ Further guards, always on:
   name when none are set, as the password guards it then.
 - **Changes** (dev controls, sending, uploads) are taken only as JSON and only from Hearth's own page; other pages
   cannot send them through the visitor's browser. Each one is logged with the user name given at the login (any name
-  works, so it names the person without accounts) and the address it came from; the password never.
+  works, so it names the person without accounts) and the address it came from; the password never. A request body
+  may hold 1 MB, an artifact upload 10 MB.
 - **Headers.** A Content-Security-Policy lets the page load scripts, styles, fonts and data only from Hearth, and no
   other page may frame it. There is no HSTS: it would bind every port of the host to HTTPS, other services included.
 
