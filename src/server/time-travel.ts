@@ -14,6 +14,12 @@ export interface Waypoint {
   readonly target: number;
 }
 
+/** Waypoints kept at most: the node holds each saved state in its memory until it restarts. */
+export const MAX_WAYPOINTS = 10;
+
+/** A jump that would save one waypoint more than Hearth keeps. */
+export class WaypointsFull extends Error {}
+
 /**
  * Time jumps on a dev chain, forwards and backwards. Before each jump the whole state is saved,
  * so every jump can be undone: going back to a waypoint restores state, blocks and time as they were
@@ -47,6 +53,9 @@ export class TimeTravel {
     if (!this.snapshots) {
       await this.dev.setTime(target);
       return null;
+    }
+    if ((await this.waypoints()).length >= MAX_WAYPOINTS) {
+      throw new WaypointsFull(`${MAX_WAYPOINTS} waypoints are saved, the most Hearth keeps, as the node holds each in its memory; go back to one first`);
     }
     const before = await this.dev.latest();
     const id = await this.dev.snapshot();

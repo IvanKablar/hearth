@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DevControls } from '../core/index.ts';
-import { TimeTravel, tokenMatches } from './time-travel.ts';
+import { MAX_WAYPOINTS, TimeTravel, WaypointsFull, tokenMatches } from './time-travel.ts';
 
 /** A dev chain in memory: blocks with times, snapshots of the block list. */
 function chain(keep = true) {
@@ -61,6 +61,17 @@ describe('TimeTravel', () => {
     expect(await time()).toBe(1000);
     expect(await travel.waypoints()).toEqual([]);
     expect(await travel.back(first.id)).toBe(false);
+  });
+
+  it('keeps at most a fixed number of waypoints; going back frees them again', async () => {
+    const { travel, time } = chain();
+    const points = [];
+    for (let i = 1; i <= MAX_WAYPOINTS; i++) points.push((await travel.jump(1000 + i * 3600))!);
+
+    await expect(travel.jump(99_999)).rejects.toBeInstanceOf(WaypointsFull);
+    expect(await time()).toBe(1000 + MAX_WAYPOINTS * 3600);
+    expect(await travel.back(points[MAX_WAYPOINTS - 1]!.id)).toBe(true);
+    expect(await travel.jump(99_999)).not.toBeNull();
   });
 
   it('forgets the waypoints of a chain that restarted', async () => {

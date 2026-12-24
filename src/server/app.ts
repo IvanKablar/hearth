@@ -30,7 +30,7 @@ import { EvmVerifier } from '../families/evm/verifier.ts';
 import { hostnameOf } from './access.ts';
 import type { LiveHub } from './live.ts';
 import { LOGIN_LIMIT, LOGIN_WINDOW_MS, LoginAttempts } from './login-attempts.ts';
-import { TimeTravel, tokenMatches } from './time-travel.ts';
+import { MAX_WAYPOINTS, TimeTravel, WaypointsFull, tokenMatches } from './time-travel.ts';
 
 export interface AppDeps {
   readonly chains: readonly ChainAdapter[];
@@ -918,7 +918,7 @@ export function createApp({
   app.get(
     '/api/chains/:id/dev',
     devRoute(false, async (c, dev, travel) => 
-      c.json(plain({ enabled: Boolean(devToken), snapshots: travel.snapshots, latest: await dev.latest(), waypoints: await travel.waypoints() }))
+      c.json(plain({ enabled: Boolean(devToken), snapshots: travel.snapshots, maxWaypoints: MAX_WAYPOINTS, latest: await dev.latest(), waypoints: await travel.waypoints() }))
     )
   );
 
@@ -934,7 +934,13 @@ export function createApp({
       if (target === null || !Number.isSafeInteger(target) || target <= 0) {
         return c.json({ error: 'Expected `to` (unix seconds) or `by` (seconds, may be negative) giving a time after 1970' }, 400);
       }
-      const waypoint = await travel.jump(target);
+      let waypoint;
+      try {
+        waypoint = await travel.jump(target);
+      } catch (error) {
+        if (error instanceof WaypointsFull) return c.json({ error: error.message }, 409);
+        throw error;
+      }
       changed(c, `clock moved to ${new Date(target * 1000).toISOString()}`);
       return c.json(plain({ waypoint, latest: await dev.latest() }));
     })

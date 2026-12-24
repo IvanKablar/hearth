@@ -194,7 +194,9 @@ export function DevPage({ chain }: { chain: Chain }) {
               <p className="muted narrow">
                 Before every jump Hearth saves the whole chain. Going back restores state, blocks and time as they were and
                 drops everything that happened after, later waypoints included. Hearth then reads the chain again; backends
-                that remember events should be restarted.
+                that remember events should be restarted. The node keeps each saved state in its memory, so Hearth keeps at
+                most {state.maxWaypoints}: {waypoints.length} saved
+                {waypoints.length >= state.maxWaypoints ? '; go back to one before the next jump.' : '.'}
               </p>
               {waypoints.length === 0 ? (
                 <p className="muted">No jumps yet.</p>

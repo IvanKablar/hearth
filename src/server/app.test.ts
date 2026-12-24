@@ -763,7 +763,7 @@ describe('API for the dev controls', () => {
     const { dev, block } = devChain();
     expect((await setup().get('/api/chains/anvil-local/dev')).status).toBe(501);
     expect((await setup({ dev, block, readOnly: true }).get('/api/chains/anvil-local/dev')).body).toEqual({
-      enabled: false, snapshots: true, latest: { number: '0', hash: '0xg', timestamp: 1000 }, waypoints: []
+      enabled: false, snapshots: true, maxWaypoints: 10, latest: { number: '0', hash: '0xg', timestamp: 1000 }, waypoints: []
     });
     expect((await setup({ dev, block, devToken: 'letmein' }).get('/api/chains/anvil-local/dev')).body).toMatchObject({ enabled: true });
   });
@@ -800,6 +800,18 @@ describe('API for the dev controls', () => {
     expect((await post('/api/chains/anvil-local/dev/back', JSON.stringify({ id: '0x1' }), TOKEN_HEADER)).status).toBe(404);
     expect((await time({ by: 'soon' })).status).toBe(400);
     expect((await time({ by: -5000 })).status).toBe(400);
+  });
+
+  it('refuses a jump when the waypoints are used up and tells how many it keeps', async () => {
+    const { dev, block } = devChain();
+    const { get, post } = setup({ dev, block, devToken: 'letmein' });
+    const jump = () => post('/api/chains/anvil-local/dev/time', JSON.stringify({ by: 60 }), TOKEN_HEADER);
+
+    for (let i = 0; i < 10; i++) expect((await jump()).status).toBe(200);
+    const refused = await jump();
+    expect(refused.status).toBe(409);
+    expect(refused.body['error']).toContain('go back to one first');
+    expect((await get('/api/chains/anvil-local/dev')).body).toMatchObject({ maxWaypoints: 10 });
   });
 
   it('jumps without saving the state when snapshots are off', async () => {

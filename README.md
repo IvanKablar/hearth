@@ -265,8 +265,9 @@ On a chain with dev controls (Anvil) the control panel moves the clock and chang
 - **State before a jump**: before every jump Hearth saves the whole chain (`evm_snapshot`). Going back
   (`evm_revert`) restores state, blocks and time and drops everything after, later waypoints included. Hearth then
   reads the chain again; backends that remember events should be restarted. Waypoints of a chain that restarted are
-  dropped. Anvil keeps every saved state in memory; `HEARTH_DEV_SNAPSHOTS=off` leaves this out, jumps then only move the
-  clock.
+  dropped. Anvil keeps every saved state in memory until it restarts, also when Hearth restarts and forgets its waypoints.
+  So Hearth keeps at most ten: a further jump is refused (409) until it goes back to one. On a node others use as well,
+  `HEARTH_DEV_SNAPSHOTS=off` leaves the saving out; jumps then only move the clock.
 - Mine up to 20 blocks and set an address's ether balance.
 
 Changing needs a token (so do sending and uploads), which the page sends in the `x-hearth-dev-token` header (a custom header, so other web pages

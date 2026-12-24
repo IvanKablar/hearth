@@ -18,6 +18,8 @@ export interface DevState {
   /** Whether jumps save the state first, to go back to. */
   snapshots: boolean;
   latest: { number: string; hash: string; timestamp: number };
+  /** Waypoints Hearth keeps at most; going back to one frees it and the later ones. */
+  maxWaypoints: number;
   waypoints: { id: string; block: string; hash: string; timestamp: number; target: number }[];
 }
 
